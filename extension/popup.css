@@ -1,16 +1,93 @@
+* { box-sizing: border-box; }
+
 body {
-  color-scheme: light dark;
-  font: 14px/1.5 system-ui, sans-serif;
-  width: 250px;
-  margin: 16px;
+  --ink: #211f29;
+  --muted: #5f5a65;
+  --paper: #fbf7ef;
+  --line: #ded7cb;
+  --blue: #3930ac;
+  width: 336px;
+  margin: 0;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.4 "Instrument Sans", system-ui, sans-serif;
+}
+
+header {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  min-height: 102px;
+  padding: 14px;
+  border-radius: 8px;
+  background: #282076;
+  color: #fff9ed;
+  isolation: isolate;
 }
 
 h1 {
-  font-size: 20px;
   margin: 0;
+  font-size: 35px;
+  line-height: 1;
+  letter-spacing: -.075em;
+  font-weight: 850;
 }
 
+.piece {
+  position: absolute;
+  z-index: -1;
+  width: 92px;
+  height: 92px;
+  border-radius: 6px;
+  background: radial-gradient(circle at 20% 10%, #a49bff, #6655d3 72%);
+  box-shadow: inset 0 1px 2px #c3baff;
+  filter: drop-shadow(1px 4px 6px #18134f);
+  transform: rotate(-18deg);
+  top: -7px;
+  right: -18px;
+}
+
+.piece::before, .piece::after {
+  position: absolute;
+  content: "";
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+
+.piece::before { left: -16px; top: 28px; background: #9387f3; }
+.piece::after { bottom: -17px; left: 28px; background: #282076; }
+
+#status { margin: 14px 0 8px; color: var(--muted); }
+#patches { border-top: 1px solid var(--line); }
+#patches:empty { border: 0; }
+#patches section { padding: 10px 0; border-bottom: 1px solid var(--line); }
+#patches label {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#patches input { width: 18px; height: 18px; accent-color: var(--blue); margin: 0; }
+#patches p { font-size: 12px; margin: 4px 25px 0 0; color: var(--muted); }
+#patches [data-incompatible] { color: #942d34; }
 button {
   font: inherit;
-  padding: 5px 10px;
+  font-weight: 700;
+  color: var(--blue);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-top: 10px;
+  cursor: pointer;
 }
+button:hover:not(:disabled) { background: #eee8fa; }
+#grant { background: var(--blue); border-color: var(--blue); color: white; }
+#grant:hover { background: #2c248c; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }

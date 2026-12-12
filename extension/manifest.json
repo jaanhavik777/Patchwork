@@ -1,13 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Patchwork",
-  "version": "0.1.0",
-  "description": "Apply a demo shortcut patch and see how it handles page changes.",
+  "version": "0.2.0",
+  "description": "Manage local patches for the demo account portal.",
   "action": { "default_popup": "popup.html" },
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [{
-    "matches": ["http://127.0.0.1/patchwork-demo/*"],
-    "js": ["demo-patch.js", "content.js"],
-    "run_at": "document_idle"
-  }]
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "scripting"],
+  "optional_host_permissions": ["http://127.0.0.1/*"]
 }
