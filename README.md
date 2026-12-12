@@ -1,6 +1,6 @@
 # Patchwork
 
-Patchwork is a Chrome Manifest V3 extension for local, reversible website patches. The demo account portal has three bundled version 1 patches: add a shortcut, hide a section, and change heading text.
+Patchwork is a Chrome Manifest V3 extension for local, reversible website patches. The account portal demo has three bundled version 1 patches for adding a shortcut, hiding a section, and changing heading text. The workspace dashboard demo combines two actions in a single version 1 patch.
 
 ## Run the demo
 
@@ -17,7 +17,17 @@ The shortcut starts enabled once site access is granted. **Hide billing tools** 
 | [Missing match](http://127.0.0.1:4173/patchwork-demo/missing) | Reports that no target matched and skips the shortcut. |
 | [Ambiguous match](http://127.0.0.1:4173/patchwork-demo/ambiguous) | Reports that two targets matched and skips the shortcut. |
 
-Chrome grants access by host. Patchwork checks the exact demo origin and path before changing the page. Each action is validated before use, and targets must match a CSS selector and an explicit ARIA label.
+## Try a layout change
+
+Restart the demo server if it was running before this update. Open the [dynamic workspace fixture](http://localhost:4173/workspace-demo/dynamic) and select **Allow workspace demo site** in Patchwork. The workspace patch hides **Suggestions** and adds **Open projects**.
+
+1. Click **Duplicate project tools**. Patchwork restores **Suggestions** and removes the shortcut automatically. Reopen the popup or click **Check again** to see which target became ambiguous.
+2. Click **Restore project tools**. Both changes return and the page has one shortcut.
+3. Click **Remove project tools**. Both changes are reversed and the popup reports the missing target.
+
+The workspace also has [missing-target](http://localhost:4173/workspace-demo/missing) and [ambiguous-target](http://localhost:4173/workspace-demo/ambiguous) fixtures that start in an incompatible state.
+
+Chrome grants access separately for the two demo hosts. Patchwork checks the exact origin and path before modifying a page. It validates every action and resolves every required target in a patch before applying any of its changes.
 
 ## Run the browser tests
 

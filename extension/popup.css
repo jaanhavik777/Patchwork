@@ -88,6 +88,6 @@ button {
   cursor: pointer;
 }
 button:hover:not(:disabled) { background: #eee8fa; }
-#grant { background: var(--blue); border-color: var(--blue); color: white; }
-#grant:hover { background: #2c248c; }
+#grant button { background: var(--blue); border-color: var(--blue); color: white; }
+#grant button:hover { background: #2c248c; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }

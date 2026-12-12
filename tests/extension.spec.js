@@ -1,10 +1,11 @@
 import { chromium, expect, test as base } from "@playwright/test";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { validAction } from "../extension/demo-patch.js";
+import { validAction, validPatchActions } from "../extension/demo-patch.js";
 
 const extension = fileURLToPath(new URL("../extension", import.meta.url));
 const fixture = "http://127.0.0.1:4173/patchwork-demo/";
+const workspace = "http://localhost:4173/workspace-demo/";
 
 async function originalMain(page, request, url) {
   const response = await request.get(url);
@@ -75,6 +76,7 @@ test.describe("without site access", () => {
   test.use({ siteAccess: false });
   test("offers permission before making any changes", async ({ page, popup }) => {
     await page.goto(fixture + "unique");
+    await popup.getByRole("button", { name: "Check again" }).click();
     await expect(popup.getByRole("button", { name: "Allow local demo site" })).toBeVisible();
     expect(await popup.evaluate(() => chrome.permissions.getAll())).toMatchObject({ origins: [] });
     await expect(page.getByRole("link", { name: "Open account settings" })).toHaveCount(0);
@@ -129,4 +131,47 @@ test("validates all three declared actions", () => {
   expect(validAction({ type: "hide", script: "alert(1)" })).toBe(false);
   expect(validAction({ type: "change-text", text: "Updated" })).toBe(false);
   expect(validAction({ type: "add-shortcut", label: "Settings", fragment: "https://example.com" })).toBe(false);
+  expect(validPatchActions([])).toBe(false);
+  expect(validPatchActions([null])).toBe(false);
+  expect(validPatchActions([{ type: "hide", target: { selector: "section", label: "Tools" } }])).toBe(true);
+});
+
+for (const [layout, detail] of [
+  ["missing", "No target matched."],
+  ["ambiguous", "2 targets matched."],
+]) {
+  test(`skips the entire workspace patch when project tools are ${layout}`, async ({ page, popup, request }) => {
+    const url = workspace + layout;
+    await page.goto(url);
+    const expectedMain = await originalMain(page, request, url);
+    await popup.getByRole("button", { name: "Check again" }).click();
+    await expect(popup.getByText(`Incompatible. Project tools — ${detail} Patch version 1.`)).toBeVisible();
+    expect(await page.locator("main").innerHTML()).toBe(expectedMain);
+  });
+}
+
+test("rolls back and recovers both workspace actions as the layout changes", async ({ page, popup }) => {
+  await page.goto(workspace + "dynamic");
+  const suggestions = page.locator('[aria-label="Suggestions"]');
+  const shortcut = page.getByRole("link", { name: "Open projects" });
+  await expect(shortcut).toHaveCount(1);
+  await expect(suggestions).toBeHidden();
+
+  await page.getByRole("button", { name: "Duplicate project tools" }).click();
+  await expect(shortcut).toHaveCount(0);
+  await expect(suggestions).toBeVisible();
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await expect(popup.getByText("Incompatible. Project tools — 2 targets matched. Patch version 1.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Restore project tools" }).click();
+  await expect(shortcut).toHaveCount(1);
+  await expect(suggestions).toBeHidden();
+
+  await page.getByRole("button", { name: "Restore project tools" }).click();
+  await expect(shortcut).toHaveCount(1);
+  await shortcut.click();
+  await expect(page).toHaveURL(workspace + "dynamic#projects");
+  await page.getByRole("button", { name: "Remove project tools" }).click();
+  await expect(suggestions).toBeVisible();
+  await expect(shortcut).toHaveCount(0);
 });
