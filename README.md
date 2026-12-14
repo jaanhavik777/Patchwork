@@ -45,6 +45,8 @@ To use a preset as the default for a whole website, open the Patchwork popup, ex
 
 In **Manage Patchwork → Typography presets**, use **Edit** to change a preset across its linked websites. On upgrade, Patchwork links older website typography to a preset when all four settings match exactly one saved preset. Use the popup to choose a preset for an older edit with no unique match. Changing typography directly on one website creates an independent edit. Section edits keep their own settings.
 
+Each preset lists its linked sites. Select one or more websites and use **Link selected** or **Unlink selected**. Use **Select all** to select every website in a list. Unlinked websites keep their current typography settings as independent edits.
+
 Choose **Entire site** in **Apply to** to reuse an edit wherever its target matches uniquely on the same origin. **This page only** is the default. You can expand an existing page edit to the whole site from **Manage Patchwork**.
 
 To rearrange a page, select a section and choose **Move section**. Pick **Before** or **After**, then click a nearby section or choose it from **Next to**. Save the move to reapply it on reload. Patchwork supports one active move per group of sibling elements. Turn the move off from the popup to restore the original order.

@@ -11,6 +11,8 @@ const editForm = document.querySelector("#edit-form");
 const editStatus = document.querySelector("#edit-status");
 let groups = [];
 let presets = [];
+let typographySites = [];
+const presetSelections = new Map();
 let busy = false;
 let refreshTimer;
 let confirmAction;
@@ -59,6 +61,7 @@ async function run(operation, announce = true) {
     if (!result?.groups) throw new Error(result?.error ?? "Patchwork could not load your saved edits.");
     groups = result.groups;
     presets = result.presets ?? [];
+    typographySites = result.typographySites ?? [];
     render();
     if (result.message) status.textContent = result.message;
     else if (announce || status.textContent.startsWith("Loading")) status.textContent = "";
@@ -260,6 +263,60 @@ function editRow(edit, granted) {
   return row;
 }
 
+function presetSiteGroup(preset, origins, unlink) {
+  const verb = unlink ? "Unlink" : "Link";
+  const group = element("fieldset");
+  group.append(element("legend", unlink ? "Linked websites" : "Websites to link"));
+  const key = verb + ":" + preset.id;
+  if (!presetSelections.has(key)) presetSelections.set(key, new Set());
+  const selected = presetSelections.get(key);
+  const change = button(verb + " selected", key, async () => {
+    const siteIds = origins.filter(origin => selected.has(origin));
+    if (!siteIds.length) return;
+    selected.clear();
+    const type = unlink ? "library-unlink-preset-site" : "library-link-preset-site";
+    if (!await run(() => command(type, { id: preset.id, siteIds }))) {
+      siteIds.forEach(origin => selected.add(origin));
+      render();
+    }
+  });
+  const inputs = origins.map(origin => {
+    const item = element("div", "", "preset-site-choice");
+    const label = element("label");
+    const checkbox = element("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = selected.has(origin);
+    label.append(checkbox, origin);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.add(origin);
+      else selected.delete(origin);
+      change.disabled = !origins.some(site => selected.has(site));
+    });
+    item.append(label);
+    if (unlink) {
+      const url = element("a", "Open");
+      url.href = origin;
+      url.target = "_blank";
+      url.rel = "noopener";
+      url.setAttribute("aria-label", "Open " + origin);
+      item.append(url);
+    }
+    group.append(item);
+    return checkbox;
+  });
+  if (origins.length > 1) {
+    const all = button("Select all", "all:" + key, () => {
+      origins.forEach(origin => selected.add(origin));
+      inputs.forEach(input => { input.checked = true; });
+      change.disabled = false;
+    });
+    group.append(all);
+  }
+  change.disabled = !origins.some(origin => selected.has(origin));
+  group.append(change);
+  return group;
+}
+
 function render() {
   document.querySelector("#typography-presets").hidden = !presets.length;
   document.querySelector("#preset-list").replaceChildren(...presets.map(preset => {
@@ -278,6 +335,11 @@ function render() {
     const actions = element("div", "", "actions");
     actions.append(update, remove);
     row.append(label, actions);
+    const links = element("div", "", "preset-sites");
+    if (count) links.append(presetSiteGroup(preset, [...preset.sites].sort(), true));
+    const available = typographySites.filter(origin => !preset.sites.includes(origin));
+    if (available.length) links.append(presetSiteGroup(preset, available, false));
+    row.append(links);
     return row;
   }));
   const query = search.value.trim().toLowerCase();

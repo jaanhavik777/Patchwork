@@ -163,8 +163,10 @@ async function library(message) {
   ]);
   const grants = new Set(origins);
   const groups = new Map();
+  const typographySites = new Set();
   const presets = readPresets(saved[presetKey]).map(preset => ({ ...preset, sites: [] }));
   function groupFor(site) {
+    if (site.custom) typographySites.add(site.origin);
     if (!groups.has(site.host)) {
       groups.set(site.host, {
         host: site.host, label: site.host.slice(0, -2), granted: grants.has(site.host), edits: [],
@@ -218,7 +220,56 @@ async function library(message) {
   }
   const ordered = [...groups.values()].sort((first, second) => first.label.localeCompare(second.label));
   for (const group of ordered) group.edits.sort((first, second) => first.name.localeCompare(second.name));
-  return { groups: ordered, presets, message };
+  return { groups: ordered, presets, typographySites: [...typographySites].sort(), message };
+}
+
+function websitePresetChanges(site, preset, stored, previous, enabled) {
+  const key = visualKey(site.id);
+  const patch = { id: previous?.id ?? crypto.randomUUID(), siteId: site.id, name: previous?.name ?? "Website typography",
+    version: (previous?.version ?? 0) + 1, siteWide: true, presetId: preset.id,
+    actions: [{ type: "site-typography", target: siteTypographyTarget, values: preset.values }] };
+  return {
+    [key]: previous ? stored.map(item => item.id === patch.id ? patch : item) : [...stored, patch],
+    [patch.id]: { version: patch.version, enabled },
+  };
+}
+
+async function changePresetSite(request) {
+  if (!Array.isArray(request.siteIds) || !request.siteIds.length) return { error: "Select at least one website." };
+  const [saved, { origins = [] }] = await Promise.all([browser.storage.local.get(null), browser.permissions.getAll()]);
+  const preset = readPresets(saved[presetKey]).find(item => item.id === request.id);
+  if (!preset) return { error: "This preset is no longer available." };
+  const grants = new Set(origins);
+  const siteIds = new Set(request.siteIds);
+  const unlink = request.type === "library-unlink-preset-site";
+  const changes = {};
+  const refresh = [];
+  let count = 0;
+  for (const siteId of siteIds) {
+    const site = siteById(siteId);
+    if (!site?.custom) return { error: "Choose websites from the list." };
+    const key = visualKey(site.id);
+    const stored = Array.isArray(saved[key]) ? saved[key] : [];
+    const access = grants.has(site.host);
+    const local = stored.filter(item => validLocalEdit(item, site));
+    if (!access && !local.length) return { error: "A selected website is no longer available. Refresh and try again." };
+    const previous = local.find(item => item.actions[0].type === "site-typography");
+    if (unlink) {
+      if (previous?.presetId !== preset.id) continue;
+      changes[key] = stored.map(item => item.id === previous.id ? { ...item, presetId: null } : item);
+    } else {
+      if (previous?.presetId === preset.id) continue;
+      Object.assign(changes, websitePresetChanges(site, preset, stored, previous, saved[previous?.id]?.enabled !== false));
+      if (access) refresh.push(site);
+    }
+    count++;
+  }
+  if (!count) return library("The selected websites already have that link status.");
+  await browser.storage.local.set(changes);
+  await Promise.allSettled(refresh.map(async site => updateOpenTabs(site, await installedPatches(site))));
+  const sites = count === 1 ? "website" : "websites";
+  return library(unlink ? `Unlinked ${count} ${sites}. Their current typography was kept.` :
+    `Linked ${count} ${sites} to ${preset.name}.`);
 }
 
 async function editPreset(request) {
@@ -386,6 +437,9 @@ async function manage(request) {
   if (request.type === "library-export") return exportEdits();
   if (request.type === "library-import") return importEdits(request.backup);
   if (request.type === "library-edit-preset") return editPreset(request);
+  if (request.type === "library-link-preset-site" || request.type === "library-unlink-preset-site") {
+    return changePresetSite(request);
+  }
   if (request.type === "library-remove-preset") {
     const { [presetKey]: stored } = await browser.storage.local.get(presetKey);
     await browser.storage.local.set({ [presetKey]: readPresets(stored).filter(item => item.id !== request.id) });
@@ -628,13 +682,7 @@ async function handle(request) {
       const key = visualKey(site.id);
       const { [key]: stored = [] } = await browser.storage.local.get(key);
       const previous = stored.find(item => validLocalEdit(item, site) && item.actions[0].type === "site-typography");
-      const patch = { id: previous?.id ?? crypto.randomUUID(), siteId: site.id, name: "Website typography",
-        version: (previous?.version ?? 0) + 1, siteWide: true, presetId: preset.id,
-        actions: [{ type: "site-typography", target: siteTypographyTarget, values: preset.values }] };
-      await browser.storage.local.set({
-        [key]: previous ? stored.map(item => item.id === patch.id ? patch : item) : [...stored, patch],
-        [patch.id]: { version: patch.version, enabled: true },
-      });
+      await browser.storage.local.set(websitePresetChanges(site, preset, stored, previous, true));
       installed = await installedPatches(site);
       syncMessage = "Applied " + preset.name + " to " + site.name + ".";
     }
@@ -675,7 +723,8 @@ async function handle(request) {
 browser.runtime.onMessage.addListener((request, sender, respond) => {
   if (sender.url === browser.runtime.getURL("manage.html") &&
       ["list-library", "library-toggle", "library-remove", "library-revoke", "library-edit",
-        "library-export", "library-import", "library-remove-preset", "library-edit-preset"].includes(request.type)) {
+        "library-export", "library-import", "library-remove-preset", "library-edit-preset", "library-link-preset-site",
+        "library-unlink-preset-site"].includes(request.type)) {
     enqueue(() => manage(request)).then(respond, () => respond({ error: "Patchwork could not update your saved edits. Try again." }));
     return true;
   }

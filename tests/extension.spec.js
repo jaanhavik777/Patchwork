@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chromium, expect, test as base } from "@playwright/test";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -497,7 +498,38 @@ test("applies, replaces and turns off one preset for a whole website without a s
   await expect(manager.getByRole("button", { name: "Edit preset Larger reading" })).toHaveCount(0);
   await manager.locator("#backup-file").setInputFiles({ name: "website-presets.json", mimeType: "application/json", buffer: backup });
   await manager.getByRole("dialog").getByRole("button", { name: "Import edits" }).click();
-  await expect(manager.getByRole("region", { name: "Typography presets" })).toContainText("2 linked sites");
+  const presetList = manager.getByRole("region", { name: "Typography presets" });
+  await expect(presetList).toContainText("2 linked sites");
+  const row = presetList.getByRole("listitem").filter({ has: manager.getByRole("button", { name: "Edit preset Larger reading" }) });
+  const linked = row.getByRole("group", { name: "Linked websites" });
+  const available = row.getByRole("group", { name: "Websites to link" });
+  await expect(linked.getByRole("link", { name: "Open " + secondCustomSite })).toBeVisible();
+  await linked.getByRole("button", { name: "Select all" }).click();
+  await linked.getByRole("button", { name: "Unlink selected" }).click();
+  await expect(manager.getByRole("status")).toContainText("Unlinked 2 websites.");
+  await expect(linked).toHaveCount(0);
+  await available.getByRole("checkbox", { name: customPage, exact: true }).check();
+  await available.getByRole("checkbox", { name: secondCustomSite, exact: true }).check();
+  await available.getByRole("button", { name: "Link selected" }).click();
+  await expect(manager.getByRole("status")).toContainText("Linked 2 websites");
+  await linked.getByRole("checkbox", { name: secondCustomSite, exact: true }).check();
+  await linked.getByRole("button", { name: "Unlink selected" }).click();
+  await expect(linked.getByRole("link", { name: "Open " + secondCustomSite })).toHaveCount(0);
+  await expect(presetList).toContainText("1 linked site");
+  const secondGroup = manager.getByRole("region", { name: secondCustomSite, exact: true });
+  const siteToggle = secondGroup.getByRole("checkbox", { name: "Enable Website typography" });
+  await expect(siteToggle).not.toBeChecked();
+  await siteToggle.check();
+  await expect(second.getByText("Contents")).toHaveCSS("font-size", "27px");
+  await presetList.getByRole("button", { name: "Edit preset Larger reading" }).click();
+  await presetEditor.locator('[name="font-size"]').fill("29");
+  await presetEditor.getByRole("button", { name: "Save changes" }).click();
+  await expect(manager.getByRole("status")).toContainText("Updated 1 linked site.");
+  await expect(second.getByText("Contents")).toHaveCSS("font-size", "27px");
+  await available.getByRole("checkbox", { name: secondCustomSite, exact: true }).check();
+  await available.getByRole("button", { name: "Link selected" }).click();
+  await expect(linked.getByRole("link", { name: "Open " + secondCustomSite })).toBeVisible();
+  await expect(second.getByText("Contents")).toHaveCSS("font-size", "29px");
 });
 
 test("links only older website typography with one exact preset match", async ({ context }) => {
@@ -946,7 +978,7 @@ test("publishes a custom patch, syncs a revision and rolls it back", async ({ co
   await studio.goto(baseURL);
   const username = "author-" + Date.now();
   await studio.getByLabel("Username").fill(username);
-  await studio.getByLabel("Password").fill("test-account-passphrase");
+  await studio.getByLabel("Password").fill(randomUUID());
   await studio.getByRole("button", { name: "Create account" }).click();
   await expect(studio.getByRole("heading", { name: "Your patches" })).toBeVisible();
 
@@ -1011,7 +1043,7 @@ test("publishes a custom patch, syncs a revision and rolls it back", async ({ co
       const { header, token } = await (await other.get("/api/csrf")).json();
       return { [header]: token };
     }
-    const credentials = { username: "other-" + Date.now(), password: "different-test-password" };
+    const credentials = { username: "other-" + Date.now(), password: randomUUID() };
     expect((await other.post("/api/accounts", { headers: await csrf(), data: credentials })).status()).toBe(201);
     expect((await other.post("/login", { headers: await csrf(), form: credentials })).status()).toBe(204);
     expect((await other.put("/api/patches/" + patch.id + "/active/2", { headers: await csrf() })).status()).toBe(403);

@@ -55,3 +55,10 @@ dialog p { margin: 8px 0 14px; }
 #edit-form .actions { margin-top: 14px; }
 #preset-list { list-style: none; padding: 0; }
 #preset-list .edit-row { padding: 8px 0; align-items: center; }
+.preset-sites { flex: 0 0 100%; display: grid; gap: 6px; }
+.preset-sites:empty { display: none; }
+.preset-sites fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; }
+.preset-site-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.preset-site-choice label { overflow-wrap: anywhere; }
+.preset-site-choice input { margin-right: 7px; }
+.preset-sites fieldset button { margin: 6px 8px 0 0; }
