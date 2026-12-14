@@ -31,6 +31,7 @@ input[type="search"] {
 .edit-row { border-top: 1px solid var(--line); padding: 10px 0; }
 .edit-row:last-child { padding-bottom: 0; }
 .edit-row h3 { font-size: .96rem; }
+.edit-issue { color: #942d34; margin: 4px 0; }
 .meta, .empty { color: var(--muted); font-size: .87rem; }
 .empty { margin-top: 11px; }
 .edit-link { color: var(--blue); }

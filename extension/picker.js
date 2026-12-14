@@ -1,5 +1,5 @@
 // Injected into the selected tab's isolated extension world.
-export function openPicker(site, selector, visualTags, appearance, customFields, typographyKeys, presets) {
+export function openPicker(site, selector, visualTags, appearance, customFields, typographyKeys, presets, workflow) {
   if (location.origin !== site.origin || !location.pathname.startsWith(site.pathPrefix)) return false;
   const pagePath = location.pathname;
   const runtime = (globalThis.browser ?? globalThis.chrome).runtime;
@@ -92,14 +92,24 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   save.className = "primary";
   const preview = button("Preview on page");
   const cancel = button("Cancel");
+  const addToGroup = button(workflow ? "Use this target" : "Add to group");
+  const groupSummary = node("p");
+  const groupButtons = node("div");
+  groupButtons.className = "buttons";
+  const groupPreview = button("Preview group");
+  const groupSave = button(workflow?.type === "repair" ? "Save repair" : "Save group");
+  groupSave.className = "primary";
+  const removeLast = button("Remove last change");
+  groupButtons.append(groupPreview, groupSave, removeLast);
+  const scopeField = labeled("Apply to", scope);
   const status = node("p");
   status.setAttribute("role", "status");
   status.hidden = true;
   buttons.append(preview, save);
+  if (site.custom) buttons.append(addToGroup);
   actionControls.append(labeled("What should change?", actionType), fields);
-  if (site.custom) actionControls.append(labeled("Apply to", scope));
   form.append(actionControls, buttons);
-  panel.append(title, instructions, sectionField, form, status, cancel);
+  panel.append(title, instructions, sectionField, form, scopeField, groupSummary, groupButtons, status, cancel);
   shadow.append(outline, panel);
   document.documentElement.append(host);
 
@@ -108,12 +118,14 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   let available = [];
   let saving = false;
   let previewActive = false;
+  let groupPreviewActive = false;
   let textField;
   let shortcutField;
   let presetField;
   let savePreset;
   let moveOptions = [];
   let moveDestination;
+  const group = [];
   const matching = target => [...document.querySelectorAll(target.selector)]
     .filter(element => element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
   const headings = "h1,h2,h3,h4,h5,h6";
@@ -156,10 +168,24 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
 
   function refreshControls() {
     const unavailable = Boolean(moveDestination && !moveOptions.length);
+    const ready = workflow ? group.length === workflow.actions.length : group.length >= 2;
     actionControls.inert = saving || previewActive;
-    sectionField.inert = saving || previewActive;
+    sectionField.inert = saving || previewActive || (workflow && ready);
+    scopeField.inert = saving || previewActive;
+    scopeField.hidden = !site.custom || workflow?.type === "repair" || (!selected && !group.length);
     save.disabled = saving || unavailable;
     preview.disabled = saving || unavailable;
+    preview.hidden = save.hidden = Boolean(workflow || groupPreviewActive);
+    addToGroup.hidden = group.length >= 12 || Boolean(workflow && ready);
+    addToGroup.disabled = saving || previewActive || unavailable;
+    groupSummary.hidden = !group.length;
+    groupSummary.textContent = group.length + (group.length === 1 ? " change in group" : " changes in group");
+    groupButtons.hidden = !group.length;
+    groupSave.hidden = groupPreview.hidden = !ready;
+    groupSave.disabled = groupPreview.disabled = saving || (previewActive && !groupPreviewActive);
+    removeLast.disabled = saving || previewActive;
+    removeLast.textContent = workflow ? "Undo last target" : "Remove last change";
+    groupPreview.textContent = groupPreviewActive ? "Revert preview" : "Preview group";
     preview.textContent = previewActive ? "Revert preview" : "Preview on page";
     cancel.disabled = saving;
   }
@@ -182,6 +208,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   globalThis.patchworkPreviewEnded = message => {
     if (!previewActive) return;
     previewActive = false;
+    groupPreviewActive = false;
     refreshControls();
     showStatus(message);
   };
@@ -243,7 +270,15 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     moveDestination = undefined;
     moveOptions = [];
     mark(selected);
-    if (actionType.value === "change-text") {
+    const original = workflow?.actions[group.length];
+    if (workflow) {
+      if (original?.type === "move") {
+        renderMoveFields();
+        const position = fields.querySelector('[name="position"]');
+        position.value = original.position;
+        position.disabled = true;
+      }
+    } else if (actionType.value === "change-text") {
       const text = headingSelector === ":self" ? selected : selected.querySelector(headingSelector);
       textField = renderPrivateInput("New heading", text?.textContent.trim() ?? "", 500);
     } else if (actionType.value === "style") {
@@ -401,7 +436,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   }
 
   function pick(element) {
-    if (saving || previewActive || !element) return;
+    if (saving || previewActive || !element || (workflow && group.length >= workflow.actions.length)) return;
     const target = findTarget(element);
     if (!target) {
       selected = undefined;
@@ -418,8 +453,12 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     selectedTarget = target;
     const label = describe(element, target);
     headingSelector = headingOf(element);
+    if (workflow) {
+      actionType.value = workflow.actions[group.length].type;
+      actionType.disabled = true;
+    }
     actionType.options[0].disabled = !headingSelector;
-    if (actionType.value === "change-text" && !headingSelector) actionType.value = "hide";
+    if (!workflow && actionType.value === "change-text" && !headingSelector) actionType.value = "hide";
     const index = available.indexOf(element);
     if (index === -1) {
       available.push(element);
@@ -515,7 +554,13 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     }
     const values = Object.fromEntries(new FormData(form));
     const action = { type: actionType.value, target: selectedTarget };
-    if (action.type === "change-text" || action.type.endsWith("shortcut")) {
+    if (workflow && action.type === "change-text") {
+      if (!headingSelector) {
+        showStatus("Choose a section with one plain-text heading.");
+        return;
+      }
+      action.selector = headingSelector;
+    } else if (!workflow && (action.type === "change-text" || action.type.endsWith("shortcut"))) {
       const value = await textField?.read();
       if (value == null) {
         showStatus("The protected text field could not load. You can still hide, move, or style this section.");
@@ -551,15 +596,54 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     return action;
   }
 
-  async function applyChange(type) {
+  function chooseNext() {
+    selected = undefined;
+    moveDestination = undefined;
+    moveOptions = [];
+    textField?.close();
+    shortcutField?.close();
+    presetField?.close();
+    choose.value = "";
+    form.hidden = true;
+    instructions.hidden = false;
+    title.textContent = workflow?.name ?? "Edit on page";
+    const next = workflow?.actions[group.length];
+    const nextType = choices.find(([type]) => type === next?.type)?.[1] ?? next?.type;
+    instructions.textContent = workflow ?
+      next ? `Choose target ${group.length + 1} of ${workflow.actions.length} for ${nextType.toLowerCase()}.` : "All targets selected. Preview or save your changes." :
+      "Choose another section to add a change, or save your group.";
+    mark();
+    refreshControls();
+  }
+
+  addToGroup.addEventListener("click", async event => {
+    if (!event.isTrusted || saving || !form.reportValidity()) return;
+    saving = true;
+    try {
+      const action = await readAction();
+      if (!action) return;
+      group.push(action);
+      showStatus("");
+      chooseNext();
+    } finally {
+      saving = false;
+      refreshControls();
+    }
+  });
+  removeLast.addEventListener("click", () => {
+    group.pop();
+    chooseNext();
+  });
+
+  async function applyChange(type, grouped = false) {
     if (saving) return;
     saving = true;
     refreshControls();
     try {
-      const action = await readAction();
-      if (!action) return;
+      const action = grouped ? undefined : await readAction();
+      if (!grouped && !action) return;
       let presetName;
-      if (type === "save-page-change" && savePreset?.checked) {
+      if (!grouped && type === "save-page-change" && savePreset?.checked) {
         presetName = (await presetField?.read())?.trim();
         if (!presetName) {
           showStatus("Enter a name for the typography preset.");
@@ -570,13 +654,15 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
           return;
         }
       }
-      const result = await runtime.sendMessage({ type, action, pagePath, editorSession, siteWide: scope.value === "site",
-        label: title.textContent, presetName });
+      const result = await runtime.sendMessage({ type, action, actions: grouped ? group : undefined, pagePath, editorSession,
+        siteWide: scope.value === "site", label: title.textContent, presetName,
+        workflow: workflow ? { type: workflow.type, siteId: workflow.siteId, id: workflow.id, revision: workflow.revision } : undefined });
       if (result?.saved) {
         close();
         return;
       }
       previewActive = result?.previewed === true;
+      groupPreviewActive = grouped && previewActive;
       showStatus(previewActive ? "Preview only. Save to keep this change." :
         result?.message ?? "Patchwork could not update the page.");
     } catch {
@@ -597,6 +683,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
         return false;
       }
       previewActive = false;
+      groupPreviewActive = false;
       showStatus("Preview reverted.");
       return true;
     } catch {
@@ -623,7 +710,15 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     if (event.isTrusted && form.reportValidity()) void applyChange("save-page-change");
   }
   save.addEventListener("click", saveDraft);
+  groupPreview.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    if (previewActive) void revertPreview();
+    else void applyChange("preview-page-change", true);
+  });
+  groupSave.addEventListener("click", event => { if (event.isTrusted) void applyChange("save-page-change", true); });
   form.addEventListener("submit", event => event.preventDefault());
+  if (workflow) chooseNext();
+  else refreshControls();
   choose.focus();
   return true;
 }

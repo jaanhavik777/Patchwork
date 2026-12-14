@@ -566,6 +566,85 @@ test("links only older website typography with one exact preset match", async ({
   expect(entries).toEqual(["reading", null, null, null].map(id => [id, { version: 2, enabled: false }]));
 });
 
+test("groups changes, repairs a missing target and reuses the group on another site", async ({ context, page, popup }) => {
+  let sidebarId = "sidebar";
+  const markup = id => `<!doctype html><main><section id="${id}"><h2>Sidebar</h2></section>
+    <section id="articles"><h2>Articles</h2></section><section id="tools"><h2>Tools</h2></section></main>`;
+  await context.route(customPage + "/**", route => route.fulfill({ contentType: "text/html", body: markup(sidebarId) }));
+  await context.route(secondCustomSite + "/**", route => route.fulfill({ contentType: "text/html", body: markup("resources") }));
+  await page.goto(customPage + "/today");
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await popup.getByRole("button", { name: "Edit on page" }).click();
+  const original = page.getByRole("dialog");
+  await expect(original).toBeVisible();
+  const select = (editor, label) => editor.getByLabel("Page section").selectOption({ label });
+  await select(original, "Sidebar");
+  await original.getByLabel("What should change?").selectOption("hide");
+  await original.getByRole("button", { name: "Add to group" }).click();
+  await select(original, "Tools");
+  await original.getByLabel("What should change?").selectOption("move");
+  await original.getByLabel("Next to").selectOption({ label: "Articles" });
+  await original.getByRole("button", { name: "Add to group" }).click();
+  await select(original, "Articles");
+  await original.getByLabel("What should change?").selectOption("add-site-shortcut");
+  await original.frameLocator('iframe[title="Shortcut label"]').getByRole("textbox").fill("Read more");
+  await original.frameLocator('iframe[title="Destination URL or path"]').getByRole("textbox").fill("/more");
+  await original.getByRole("button", { name: "Add to group" }).click();
+  await original.getByRole("button", { name: "Preview group" }).click();
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await expect(page.locator("main > section").nth(1)).toHaveAttribute("id", "tools");
+  await expect(page.getByRole("link", { name: "Read more" })).toBeVisible();
+  await original.getByRole("button", { name: "Save group" }).click();
+  await expect(original).toHaveCount(0);
+  const [manager] = await Promise.all([context.waitForEvent("page"),
+    popup.getByRole("link", { name: "Manage Patchwork" }).click()]);
+  const toggle = manager.getByRole("checkbox", { name: "Enable Group of 3 changes" });
+  await toggle.uncheck();
+  await expect(page.locator("#sidebar")).toBeVisible();
+  await expect(page.locator("main > section").nth(1)).toHaveAttribute("id", "articles");
+  await expect(page.getByRole("link", { name: "Read more" })).toHaveCount(0);
+  await toggle.check();
+  sidebarId = "new-sidebar";
+  await page.reload();
+  await expect(manager.getByText("Incompatible. sidebar — No target matched.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Read more" })).toHaveCount(0);
+
+  async function retarget(target, saveButton) {
+    const editor = target.getByRole("dialog");
+    await expect(editor).toBeVisible();
+    const use = editor.getByRole("button", { name: "Use this target" });
+    await select(editor, "Sidebar");
+    await use.click();
+    await select(editor, "Tools");
+    await editor.getByLabel("Next to").selectOption({ label: "Articles" });
+    await use.click();
+    await select(editor, "Articles");
+    await use.click();
+    await editor.getByRole("button", { name: saveButton }).click();
+    await expect(editor).toHaveCount(0);
+  }
+  const [repair] = await Promise.all([context.waitForEvent("page"),
+    manager.getByRole("button", { name: "Repair targets for Group of 3 changes" }).click()]);
+  await expect(manager.getByRole("status")).toContainText("Choose the replacement targets", { timeout: 20000 });
+  await retarget(repair, "Save repair");
+  await expect(repair.locator("#new-sidebar")).toBeHidden();
+  await expect(repair.getByRole("link", { name: "Read more" })).toHaveAttribute("href", customPage + "/more");
+  await manager.getByRole("button", { name: "Reuse group Group of 3 changes" }).click();
+  await manager.getByLabel("Destination page URL").fill(secondCustomSite + "/today");
+  const [copy] = await Promise.all([context.waitForEvent("page"),
+    manager.getByRole("button", { name: "Open page picker" }).click()]);
+  await expect(manager.getByRole("status")).toContainText("Choose the replacement targets", { timeout: 20000 });
+  await retarget(copy, "Save group");
+  await expect(copy.locator("#resources")).toBeHidden();
+  await expect(copy.locator("main > section").nth(1)).toHaveAttribute("id", "tools");
+  await expect(copy.getByRole("link", { name: "Read more" })).toHaveAttribute("href", secondCustomSite + "/more");
+  const [download] = await Promise.all([manager.waitForEvent("download"),
+    manager.getByRole("button", { name: "Export edits" }).click()]);
+  const backup = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(backup.edits.map(edit => edit.actions.map(action => action.type))).toEqual(
+    Array.from({ length: 2 }, () => ["hide", "move", "add-site-shortcut"]));
+});
+
 test.describe("protected input fallback", () => {
   test.use({ blockTextFrame: true });
   test("offers a browser text dialog if the input frame does not load", async ({ page, popup }) => {

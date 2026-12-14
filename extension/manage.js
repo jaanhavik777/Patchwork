@@ -50,6 +50,9 @@ confirmation.addEventListener("close", () => {
 });
 
 const command = async (type, payload) => browser.runtime.sendMessage({ type, ...payload });
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id === browser.runtime.id && message.type === "edit-status-changed") queueRefresh();
+});
 
 async function run(operation, announce = true) {
   if (busy) return;
@@ -91,12 +94,36 @@ function allowSite(site) {
 function openEditor(edit) {
   editing = edit;
   editStatus.textContent = "";
+  const nameField = editForm.elements.name;
+  const nameLabel = document.querySelector('label[for="edit-name"]');
+  nameField.hidden = nameLabel.hidden = Boolean(edit.reuse);
+  nameField.required = !edit.reuse;
+  document.querySelector('#edit-form button[type="submit"]').textContent = edit.reuse ? "Open page picker" : "Save changes";
   document.querySelector("#edit-title").textContent = edit.preset ? "Edit typography preset" : "Edit saved change";
   document.querySelector('label[for="edit-name"]').textContent = edit.preset ? "Preset name" : "Edit name";
   editForm.elements.name.maxLength = edit.preset ? 60 : 80;
   editForm.elements.name.value = edit.name;
   const fields = document.querySelector("#edit-value");
   fields.replaceChildren();
+  if (edit.reuse) {
+    document.querySelector("#edit-title").textContent = "Reuse saved group";
+    fields.append(element("p", "Enter a page on a website you’ve already allowed. Then choose a target for each change."));
+    const label = element("label", "Destination page URL");
+    const input = element("input");
+    input.type = "url";
+    input.name = "url";
+    input.required = true;
+    label.append(input);
+    fields.append(label);
+    editDialog.showModal();
+    input.focus();
+    return;
+  }
+  if (edit.actionCount > 1) {
+    editDialog.showModal();
+    nameField.focus();
+    return;
+  }
   const config = Object.hasOwn(customFields, edit.actionType) ? customFields[edit.actionType] : undefined;
   const options = edit.actionType === "move" ? [["before", "Before the destination"], ["after", "After the destination"]] :
     edit.actionType === "style" ? Object.entries(edit.custom ? siteAppearance : demoAppearance).map(([value, [label]]) => [value, label]) :
@@ -174,7 +201,7 @@ editForm.addEventListener("submit", async event => {
   event.submitter.disabled = true;
   editStatus.textContent = "";
   try {
-    const type = editing.preset ? "library-edit-preset" : "library-edit";
+    const type = editing.reuse ? "library-reuse" : editing.preset ? "library-edit-preset" : "library-edit";
     if (await run(() => command(type, { id, siteId, revision, ...form }))) editDialog.close();
   } finally {
     event.submitter.disabled = false;
@@ -238,6 +265,8 @@ function editRow(edit, granted) {
   link.rel = "noopener";
   meta.append(link);
   copy.append(element("h3", edit.name), meta);
+  if (edit.actionCount > 1) copy.append(element("p", edit.actionCount + " changes", "meta"));
+  if (edit.issue && edit.enabled && granted) copy.append(element("p", edit.issue, "edit-issue"));
   const actions = element("div", "", "actions");
   const toggleLabel = element("label", "", "toggle");
   const toggle = element("input");
@@ -253,6 +282,17 @@ function editRow(edit, granted) {
     const update = button("Edit", "edit:" + edit.id, () => openEditor(edit));
     update.setAttribute("aria-label", "Edit " + edit.name);
     actions.append(update);
+    if (edit.repairable && granted) {
+      const repair = button("Repair targets", "repair:" + edit.id,
+        () => run(() => command("library-repair", { id: edit.id, siteId: edit.siteId })));
+      repair.setAttribute("aria-label", "Repair targets for " + edit.name);
+      actions.append(repair);
+    }
+    if (edit.repairable && edit.actionCount > 1) {
+      const reuse = button("Reuse group", "reuse:" + edit.id, () => openEditor({ ...edit, reuse: true }));
+      reuse.setAttribute("aria-label", "Reuse group " + edit.name);
+      actions.append(reuse);
+    }
     const remove = button("Remove", "remove:" + edit.id, () => ask("Remove saved edit?",
       "This deletes “" + edit.name + "” and restores the page wherever it is open.",
       () => run(() => command("library-remove", { siteId: edit.siteId, id: edit.id }))));

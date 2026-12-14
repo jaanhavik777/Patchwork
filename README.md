@@ -47,6 +47,10 @@ In **Manage Patchwork → Typography presets**, use **Edit** to change a preset 
 
 Each preset lists its linked sites. Select one or more websites and use **Link selected** or **Unlink selected**. Use **Select all** to select every website in a list. Unlinked websites keep their current typography settings as independent edits.
 
+On a regular website, choose an action and click **Add to group** to collect up to 12 changes. Once you have at least two, **Preview group** and **Save group** apply the collection together. A missing or ambiguous target stops the group from applying. A saved group has one toggle and is included in backups.
+
+In **Manage Patchwork**, compatibility warnings from open pages appear beside the affected edits. **Repair targets** opens the page picker so you can replace each target while keeping the saved settings. For a saved group, **Reuse group** opens a page on another website you have already allowed and guides you through picking new targets. The reused group is saved independently.
+
 Choose **Entire site** in **Apply to** to reuse an edit wherever its target matches uniquely on the same origin. **This page only** is the default. You can expand an existing page edit to the whole site from **Manage Patchwork**.
 
 To rearrange a page, select a section and choose **Move section**. Pick **Before** or **After**, then click a nearby section or choose it from **Next to**. Save the move to reapply it on reload. Patchwork supports one active move per group of sibling elements. Turn the move off from the popup to restore the original order.

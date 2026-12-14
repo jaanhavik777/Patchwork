@@ -252,24 +252,28 @@ export function reconcile(site, appearance, customFields, installed, candidateId
         const target = patch.actions.length > 1 ? `${action.target.label} — ` : "";
         return `Incompatible. ${target}${step.problem}`;
       }
-      if (step.action.type === "move" && [...state.records.entries()].some(([id, records]) =>
-        id !== patch.id && records.some(record => record.moveParent === step.parent))) {
+      if (step.action.type === "move" && (steps.some(other => other.action.type === "move" && other.parent === step.parent) ||
+          [...state.records.entries()].some(([id, records]) => id !== patch.id && records.some(record => record.moveParent === step.parent)))) {
         return "Incompatible. Turn off the other move in this group first.";
       }
       steps.push(step);
     }
 
     if (patch.removable || patch.id === candidateId || patch.siteWide) {
-      const [candidate] = steps;
-      const candidateProperties = new Set(stylesFor(candidate.action).map(([property]) => property));
-      const overlaps = patches.some(other => other.id !== patch.id && other.enabled && !other.problem &&
-        state.records.has(other.id) && other.actions.some(action => {
-          if (["add-shortcut", "add-site-shortcut"].includes(action.type)) return false;
-          const styles = stylesFor(action);
-          if (styles.length ? !styles.some(([property]) => candidateProperties.has(property)) :
-              action.type !== candidate.action.type) return false;
-          return plan(action).element === candidate.element;
-        }));
+      const overlapsStep = (first, second) => {
+        if (first.element !== second.element) return false;
+        if (first.action.type.endsWith("shortcut") && second.action.type.endsWith("shortcut")) {
+          return (first.action.path ?? first.action.fragment) === (second.action.path ?? second.action.fragment);
+        }
+        const properties = new Set(stylesFor(first.action).map(([property]) => property));
+        const secondStyles = stylesFor(second.action);
+        return secondStyles.length ? secondStyles.some(([property]) => properties.has(property)) :
+          first.action.type === second.action.type;
+      };
+      const overlaps = steps.some((candidate, index) =>
+        steps.slice(0, index).some(step => overlapsStep(candidate, step)) ||
+        patches.some(other => other.id !== patch.id && other.enabled && !other.problem && state.records.has(other.id) &&
+          other.actions.some(action => !action.type.endsWith("shortcut") && overlapsStep(candidate, plan(action)))));
       if (overlaps) return "Turn off the existing patch for this change, then try again.";
     }
 
