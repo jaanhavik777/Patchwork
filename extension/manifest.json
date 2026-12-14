@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Patchwork",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "description": "Customize websites you choose with local, reversible patches.",
   "action": { "default_popup": "popup.html" },
   "options_ui": { "page": "manage.html", "open_in_tab": true },
