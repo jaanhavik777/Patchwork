@@ -1,0 +1,334 @@
+import { customFields, demoAppearance, siteAppearance, typographyKeys } from "./demo-patch.js";
+import { backupByteLimit } from "./service.js";
+
+const browser = globalThis.browser ?? globalThis.chrome;
+const search = document.querySelector("#search");
+const list = document.querySelector("#sites");
+const status = document.querySelector("#status");
+const confirmation = document.querySelector("#confirmation");
+const editDialog = document.querySelector("#edit-dialog");
+const editForm = document.querySelector("#edit-form");
+const editStatus = document.querySelector("#edit-status");
+let groups = [];
+let presets = [];
+let busy = false;
+let refreshTimer;
+let confirmAction;
+let editing;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(name, key, action) {
+  const control = element("button", name);
+  control.type = "button";
+  control.dataset.focus = key;
+  control.addEventListener("click", action);
+  return control;
+}
+
+function ask(title, description, action, confirmLabel = "Remove") {
+  document.querySelector("#confirmation-title").textContent = title;
+  document.querySelector("#confirmation-body").textContent = description;
+  confirmation.returnValue = "cancel";
+  document.querySelector("#confirm").textContent = confirmLabel;
+  confirmAction = action;
+  confirmation.showModal();
+}
+
+confirmation.addEventListener("close", () => {
+  const action = confirmAction;
+  confirmAction = undefined;
+  if (confirmation.returnValue === "confirm") action?.();
+  else queueRefresh();
+});
+
+const command = async (type, payload) => browser.runtime.sendMessage({ type, ...payload });
+
+async function run(operation, announce = true) {
+  if (busy) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  busy = true;
+  list.inert = true;
+  try {
+    const result = await operation();
+    if (!result?.groups) throw new Error(result?.error ?? "Patchwork could not load your saved edits.");
+    groups = result.groups;
+    presets = result.presets ?? [];
+    render();
+    if (result.message) status.textContent = result.message;
+    else if (announce || status.textContent.startsWith("Loading")) status.textContent = "";
+    return true;
+  } catch (error) {
+    (editDialog.open ? editStatus : status).textContent = error.message;
+    return false;
+  } finally {
+    busy = false;
+    list.inert = false;
+    if (focused && document.activeElement === document.body) {
+      const target = [...list.querySelectorAll("[data-focus]")].find(control => control.dataset.focus === focused);
+      (target ?? search).focus();
+    }
+    if (refreshPending) queueRefresh();
+  }
+}
+
+function allowSite(site) {
+  void run(async () => {
+    const granted = await browser.permissions.request({ origins: [site.host] });
+    const result = await command("list-library");
+    return { ...result, message: granted ? "Site access granted." : "Site access stayed off." };
+  });
+}
+
+function openEditor(edit) {
+  editing = edit;
+  editStatus.textContent = "";
+  document.querySelector("#edit-title").textContent = edit.preset ? "Edit typography preset" : "Edit saved change";
+  document.querySelector('label[for="edit-name"]').textContent = edit.preset ? "Preset name" : "Edit name";
+  editForm.elements.name.maxLength = edit.preset ? 60 : 80;
+  editForm.elements.name.value = edit.name;
+  const fields = document.querySelector("#edit-value");
+  fields.replaceChildren();
+  const config = Object.hasOwn(customFields, edit.actionType) ? customFields[edit.actionType] : undefined;
+  const options = edit.actionType === "move" ? [["before", "Before the destination"], ["after", "After the destination"]] :
+    edit.actionType === "style" ? Object.entries(edit.custom ? siteAppearance : demoAppearance).map(([value, [label]]) => [value, label]) :
+      config?.choices ? Object.entries(config.choices).map(([value, [label]]) => [value, label]) : null;
+  if (["typography", "site-typography"].includes(edit.actionType)) {
+    for (const type of typographyKeys) {
+      const config = customFields[type];
+      const label = element("label", config.label);
+      const field = element(config.choices ? "select" : "input");
+      if (config.choices) field.append(...Object.entries(config.choices).map(([value, [name]]) => new Option(name, value)));
+      else field.type = config.input;
+      if (config.input === "number") {
+        field.min = config.min;
+        field.max = config.max;
+        field.step = 1;
+      }
+      field.name = type;
+      field.value = edit.value[type];
+      field.required = true;
+      label.append(field);
+      fields.append(label);
+    }
+  } else if (edit.actionType !== "hide") {
+    const label = element("label", config?.label ?? { "change-text": "Replacement text", "add-shortcut": "Shortcut label",
+      "add-site-shortcut": "Shortcut label", move: "Position", style: "Appearance" }[edit.actionType]);
+    const field = options ? element("select") : element("input");
+    field.name = "value";
+    field.required = true;
+    if (options) field.append(...options.map(([value, name]) => new Option(name, value)));
+    else if (config) {
+      field.type = config.input;
+      if (config.input === "number") {
+        field.min = config.min;
+        field.max = config.max;
+        field.step = 1;
+      }
+    } else field.maxLength = edit.actionType.endsWith("shortcut") ? 160 : 500;
+    field.value = edit.value;
+    label.append(field);
+    fields.append(label);
+  }
+  if (edit.presetName) {
+    fields.append(element("p", "Changing these settings makes this website’s typography independent of " + edit.presetName + "."));
+  }
+  if (edit.actionType === "add-site-shortcut") {
+    const label = element("label", "Destination URL or path");
+    const field = element("input");
+    field.name = "shortcutPath";
+    field.value = edit.shortcutPath;
+    field.required = true;
+    field.maxLength = 2048;
+    label.append(field);
+    fields.append(label);
+  }
+  if (edit.custom && !edit.siteWide) {
+    const label = element("label", "Apply to");
+    const scope = element("select");
+    scope.name = "scope";
+    scope.append(new Option("This page only", "page"), new Option("Entire site", "site"));
+    label.append(scope);
+    fields.append(label);
+  }
+  editDialog.showModal();
+  editForm.elements.name.focus();
+}
+
+editForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!editing || busy) return;
+  const { id, siteId, revision } = editing;
+  const form = Object.fromEntries(new FormData(editForm));
+  if (["typography", "site-typography"].includes(editing.actionType)) {
+    form.values = Object.fromEntries(typographyKeys.map(type => [type, form[type]]));
+  }
+  event.submitter.disabled = true;
+  editStatus.textContent = "";
+  try {
+    const type = editing.preset ? "library-edit-preset" : "library-edit";
+    if (await run(() => command(type, { id, siteId, revision, ...form }))) editDialog.close();
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+document.querySelector("#edit-cancel").onclick = () => editDialog.close();
+editDialog.addEventListener("close", () => {
+  const key = (editing?.preset ? "edit-preset:" : "edit:") + editing?.id;
+  editing = undefined;
+  if (!list.contains(document.activeElement)) {
+    const trigger = [...list.querySelectorAll("[data-focus]")].find(item => item.dataset.focus === key);
+    (trigger ?? search).focus();
+  }
+  queueRefresh();
+});
+
+const backupFile = document.querySelector("#backup-file");
+document.querySelector("#import").onclick = () => backupFile.click();
+backupFile.addEventListener("change", async () => {
+  const [file] = backupFile.files;
+  backupFile.value = "";
+  if (!file || busy) return;
+  try {
+    if (file.size > backupByteLimit) throw new Error("Choose a Patchwork backup up to 16 MB.");
+    const backup = JSON.parse(await file.text());
+    if (backup?.format !== "patchwork-on-page-edits" || !Array.isArray(backup.edits)) {
+      throw new Error("Choose a JSON backup exported by Patchwork.");
+    }
+    ask("Import saved edits?", "Imported edits start off. Any typography presets in the backup will be available immediately.",
+      () => run(() => command("library-import", { backup })), "Import edits");
+  } catch (error) {
+    status.textContent = error instanceof SyntaxError ? "Choose a valid Patchwork JSON backup." : error.message;
+  }
+});
+document.querySelector("#export").onclick = async () => {
+  try {
+    const result = await command("library-export");
+    if (result?.error) throw new Error(result.error);
+    if (!result?.count) throw new Error("There are no on-page edits or typography presets to export.");
+    const url = URL.createObjectURL(new Blob([result.backup], { type: "application/json" }));
+    const link = element("a");
+    link.href = url;
+    link.download = "patchwork-edits.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    status.textContent = error.message;
+  }
+};
+
+function editRow(edit, granted) {
+  const row = element("li", "", "edit-row");
+  const copy = element("div");
+  const kind = { local: "On-page edit", synced: "Synced patch", demo: "Demo patch" }[edit.source];
+  const meta = element("p", "", "meta");
+  meta.append(kind, edit.siteWide ? " · Entire site · " : " · ");
+  const { host, port } = new URL(edit.url);
+  const link = element("a", edit.path ? (port ? host : "") + edit.path : edit.siteName, "edit-link");
+  link.href = edit.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  meta.append(link);
+  copy.append(element("h3", edit.name), meta);
+  const actions = element("div", "", "actions");
+  const toggleLabel = element("label", "", "toggle");
+  const toggle = element("input");
+  toggle.type = "checkbox";
+  toggle.checked = edit.enabled;
+  toggle.dataset.focus = "toggle:" + edit.id;
+  toggle.setAttribute("aria-label", "Enable " + edit.name);
+  toggle.addEventListener("change", () =>
+    run(() => command("library-toggle", { siteId: edit.siteId, id: edit.id, enabled: toggle.checked })));
+  toggleLabel.append(toggle, edit.enabled ? (granted ? "On" : "On when access is granted") : "Off");
+  actions.append(toggleLabel);
+  if (edit.source === "local") {
+    const update = button("Edit", "edit:" + edit.id, () => openEditor(edit));
+    update.setAttribute("aria-label", "Edit " + edit.name);
+    actions.append(update);
+    const remove = button("Remove", "remove:" + edit.id, () => ask("Remove saved edit?",
+      "This deletes “" + edit.name + "” and restores the page wherever it is open.",
+      () => run(() => command("library-remove", { siteId: edit.siteId, id: edit.id }))));
+    remove.setAttribute("aria-label", "Remove " + edit.name);
+    actions.append(remove);
+  }
+  row.append(copy, actions);
+  return row;
+}
+
+function render() {
+  document.querySelector("#typography-presets").hidden = !presets.length;
+  document.querySelector("#preset-list").replaceChildren(...presets.map(preset => {
+    const row = element("li", "", "edit-row");
+    const label = element("div", preset.name);
+    const count = preset.sites.length;
+    label.append(element("p", count + (count === 1 ? " linked site" : " linked sites"), "meta"));
+    const update = button("Edit", "edit-preset:" + preset.id, () => openEditor({
+      ...preset, preset: true, actionType: "typography", value: preset.values, revision: preset.revision ?? 0,
+    }));
+    update.setAttribute("aria-label", "Edit preset " + preset.name);
+    const remove = button("Remove", "preset:" + preset.id, () => ask("Remove typography preset?",
+      "This removes the preset from the picker. Edits made with it keep their settings.",
+      () => run(() => command("library-remove-preset", { id: preset.id }))));
+    remove.setAttribute("aria-label", "Remove preset " + preset.name);
+    const actions = element("div", "", "actions");
+    actions.append(update, remove);
+    row.append(label, actions);
+    return row;
+  }));
+  const query = search.value.trim().toLowerCase();
+  const cards = [];
+  for (const site of groups) {
+    const siteMatches = site.label.toLowerCase().includes(query);
+    const edits = site.edits.filter(edit => siteMatches ||
+      [edit.name, edit.siteName, edit.url].some(value => value.toLowerCase().includes(query)));
+    if (!siteMatches && !edits.length) continue;
+    const card = element("section", "", "site");
+    card.setAttribute("aria-label", site.label);
+    const header = element("div", "", "site-header");
+    const title = element("div");
+    title.append(element("h2", site.label), element("p", site.granted ? "Access granted" : "Access off",
+      site.granted ? "access granted" : "access"));
+    const access = button(site.granted ? "Remove access" : "Allow access", "access:" + site.host, () => {
+      if (!site.granted) return allowSite(site);
+      ask("Remove site access?", "Patchwork will undo its changes on open pages for " + site.label +
+        ". Grant access again to reuse saved edits.", () => run(() => command("library-revoke", { host: site.host })));
+    });
+    header.append(title, access);
+    card.append(header);
+    if (edits.length) {
+      const rows = element("ul", "", "edit-list");
+      rows.append(...edits.map(edit => editRow(edit, site.granted)));
+      card.append(rows);
+    } else {
+      card.append(element("p", "No saved edits for this site.", "empty"));
+    }
+    cards.push(card);
+  }
+  if (!cards.length) cards.push(element("p", query ? "No sites or edits match your search." :
+    "Your edits and site access will appear here. To get started, open a website and choose Edit on page in Patchwork.", "empty"));
+  list.replaceChildren(...cards);
+}
+
+let refreshPending = false;
+function queueRefresh() {
+  refreshPending = true;
+  if (busy || confirmation.open || editDialog.open) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (busy || confirmation.open || editDialog.open) return;
+    refreshPending = false;
+    void run(() => command("list-library"), false);
+  }, 100);
+}
+
+search.addEventListener("input", render);
+browser.storage.onChanged.addListener((_changes, area) => { if (area === "local") queueRefresh(); });
+browser.permissions.onAdded.addListener(queueRefresh);
+browser.permissions.onRemoved.addListener(queueRefresh);
+window.addEventListener("focus", queueRefresh);
+void run(() => command("list-library"));

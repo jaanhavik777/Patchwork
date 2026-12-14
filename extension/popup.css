@@ -91,3 +91,17 @@ button:hover:not(:disabled) { background: #eee8fa; }
 #grant button { background: var(--blue); border-color: var(--blue); color: white; }
 #grant button:hover { background: #2c248c; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.remove-edit { padding: 1px 5px; margin-top: 5px; font-size: 12px; }
+.remove-edit:focus-visible { outline-offset: 2px; }
+.remove-confirmation button { margin: 6px 6px 0 0; font-size: 12px; }
+.remove-confirmation p { color: var(--ink); font-weight: 650; }
+.studio-link { display: block; margin-top: 12px; color: var(--blue); font-weight: 700; }
+#site-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+#site-settings summary { cursor: pointer; color: var(--blue); font-weight: 700; }
+#site-settings p { color: var(--muted); margin-bottom: 0; }
+#website-typography { border-top: 1px solid var(--line); margin-bottom: 10px; padding-top: 8px; }
+#website-typography summary { cursor: pointer; color: var(--blue); font-weight: 700; }
+#website-typography label { display: block; margin-top: 8px; }
+#website-preset { width: 100%; padding: 5px; font: inherit; color: var(--ink); }
+#edit { background: var(--blue); color: white; border-color: var(--blue); margin: 2px 0 12px; }
+#edit:hover { background: #2c248c; }

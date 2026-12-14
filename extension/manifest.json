@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Patchwork",
-  "version": "0.3.0",
-  "description": "Manage local patches for two demo sites.",
+  "version": "1.9.1",
+  "description": "Customize websites you choose with local, reversible patches.",
   "action": { "default_popup": "popup.html" },
+  "options_ui": { "page": "manage.html", "open_in_tab": true },
   "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["storage", "scripting"],
-  "optional_host_permissions": ["http://127.0.0.1/*", "http://localhost/*"]
+  "permissions": ["storage", "scripting", "activeTab"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "web_accessible_resources": [{
+    "resources": ["editor-input.html"],
+    "matches": ["http://*/*", "https://*/*"],
+    "use_dynamic_url": true
+  }]
 }

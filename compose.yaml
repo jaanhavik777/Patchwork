@@ -1,0 +1,37 @@
+services:
+  demo:
+    image: node:24-alpine
+    command: ["node", "/app/fixtures/server.js"]
+    environment:
+      PATCHWORK_FIXTURE_BIND: 0.0.0.0
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+      - ./package.json:/app/package.json:ro
+    ports:
+      - "127.0.0.1:4173:4173"
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: patchwork
+      POSTGRES_USER: patchwork
+      POSTGRES_PASSWORD: ${PATCHWORK_DB_PASSWORD:?Set PATCHWORK_DB_PASSWORD}
+    volumes:
+      - patchwork-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U patchwork -d patchwork"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  api:
+    build: ./backend
+    environment:
+      PATCHWORK_BIND: 0.0.0.0
+      PATCHWORK_DB_URL: jdbc:postgresql://postgres:5432/patchwork
+      PATCHWORK_DB_PASSWORD: ${PATCHWORK_DB_PASSWORD:?Set PATCHWORK_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  patchwork-data:

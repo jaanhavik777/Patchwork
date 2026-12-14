@@ -1,10 +1,10 @@
 # Patchwork
 
-Patchwork is a Chrome Manifest V3 extension for local, reversible website patches. The account portal demo has three bundled version 1 patches for adding a shortcut, hiding a section, and changing heading text. The workspace dashboard demo combines two actions in a single version 1 patch.
+Patchwork is a local Chrome and Firefox extension for reversible website patches. Its on-page editor saves changes in the current browser profile. Patch Studio publishes immutable patch versions for the two bundled demo sites.
 
 ## Run the demo
 
-1. Run `npm run demo`.
+1. For the full demo, copy `.env.example` to `.env`, set a local database password, and run `docker compose up --build`. This starts both fixture sites, Patch Studio, and PostgreSQL. To try the extension without the publishing service, run `npm run demo` instead.
 2. Open `chrome://extensions` and enable **Developer mode**. Select **Load unpacked** and choose the `extension` directory, or click **Reload** on Patchwork if it is already installed.
 3. Open the unique-match fixture, reload the tab if it was already open, and click the Patchwork toolbar icon.
 4. Click **Allow local demo site** and approve Chrome’s request if prompted. Use the three checkboxes to enable or disable the patches.
@@ -29,6 +29,68 @@ The workspace also has [missing-target](http://localhost:4173/workspace-demo/mis
 
 Chrome grants access separately for the two demo hosts. Patchwork checks the exact origin and path before modifying a page. It validates every action and resolves every required target in a patch before applying any of its changes.
 
+## Edit directly on the page
+
+Open a demo page and choose **Edit on page** in the Patchwork popup. Click a highlighted section or pick its name from the editor. Rename its heading, hide it, change its appearance, or add a shortcut to the page’s main destination. **Save change** applies the edit immediately and saves it in this browser. Choose the same section and change type to update it, or turn the change off in the popup to undo it.
+
+On a regular website, open Patchwork and grant access to that site. Click **Edit on page** to rename plain headings, hide sections, or change their appearance. Appearance options include smaller or larger text, more space between lines, more or less space around sections, a narrower reading width, and a highlight outline. Patchwork highlights elements with a unique ID, test ID, or explicit accessibility label. Each change stays in this browser profile and applies to the same origin and page path where you created it.
+
+The demo sites also support adding a shortcut to a known destination. Use Patch Studio to publish and share demo patches through the local service.
+
+On regular websites, use **Text color**, **Background color**, **Font**, or **Font size (px)** to customize a section. The font picker uses common system fonts with fallbacks. **Add a shortcut** places a labeled link beside the selected section. Enter a path such as `/help` or a full HTTP or HTTPS URL for another website. Change the font, label, or destination later in **Manage Patchwork**.
+
+Choose **Font, size and colors** to preview, save, or undo all four typography settings as a single edit. Check **Save as a reusable preset** and name it before saving. On another site, choose the same action and pick it from **Typography preset**. Each edit keeps its own copy of the settings. Manage Patchwork lets you revise a saved typography edit, remove a preset, and transfer presets in a backup.
+
+To use a preset as the default for a whole website, open the Patchwork popup, expand **Website typography**, pick a preset, and click **Apply to entire site**. This works without selecting a section and creates one reversible edit for the current origin. Pick another preset to replace the site's typography, or turn off **Website typography** in the saved changes list. The page-wide defaults retain heading hierarchy and let section-specific edits take precedence.
+
+In **Manage Patchwork → Typography presets**, use **Edit** to change a preset across its linked websites. On upgrade, Patchwork links older website typography to a preset when all four settings match exactly one saved preset. Use the popup to choose a preset for an older edit with no unique match. Changing typography directly on one website creates an independent edit. Section edits keep their own settings.
+
+Choose **Entire site** in **Apply to** to reuse an edit wherever its target matches uniquely on the same origin. **This page only** is the default. You can expand an existing page edit to the whole site from **Manage Patchwork**.
+
+To rearrange a page, select a section and choose **Move section**. Pick **Before** or **After**, then click a nearby section or choose it from **Next to**. Save the move to reapply it on reload. Patchwork supports one active move per group of sibling elements. Turn the move off from the popup to restore the original order.
+
+Use **Preview on page** to see any change in place before saving it. **Revert preview** restores the last saved view and keeps your draft open. **Cancel** or **Esc** restores the view and closes the editor.
+
+Use a saved edit’s checkbox to turn it off temporarily. Choose **Remove** and confirm to delete the edit and undo it on open copies of the page.
+
+Use **Site access → Remove site access** to revoke the current host’s permission. Patchwork restores open tabs and closes their editors. It also listens for permission removals from the browser’s settings. Grant access again to reuse saved edits.
+
+Open **Manage Patchwork** from the popup to see saved edits and site access together, including sites with access turned off. Search by site, page path, or edit name. From there, open the original page, turn an edit on or off, remove an on-page edit, or change a site’s access. The page is also available from the extension’s options.
+
+Use **Edit** beside an on-page change to update its name or settings while the website is closed. This can update replacement text, a shortcut label, an appearance preset, or the position of a move relative to its saved destination. To change the target or choose a different move destination, use the on-page editor.
+
+Use **Export edits** and **Import edits** to move on-page changes between browser profiles. Backups include the text and targets of those edits and support files up to 16 MB. Import skips edits already saved and starts new edits off. Grant site access and enable each edit when you are ready.
+
+Draft text is typed in an extension-owned input frame. If a site blocks the frame, the editor offers a browser text dialog. Previewing or saving makes the replacement text part of the page.
+
+## Install the Firefox build
+
+Use Firefox 145 or later. Run `npm run build:firefox`, then open `about:debugging#/runtime/this-firefox`. Choose **Load Temporary Add-on** and select `dist/firefox/manifest.json`. You can also select the packaged ZIP if one is available. Temporary add-ons unload when Firefox restarts. A permanent install on the standard release channel requires signing. [Mozilla temporary install guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+
+## Create and version your own patches
+
+1. Start the full demo as described above. For a native setup, create a PostgreSQL database and configure `PATCHWORK_DB_URL`, `PATCHWORK_DB_USER`, and `PATCHWORK_DB_PASSWORD`, then run `mvn -f backend/pom.xml spring-boot:run` with Java 21. Run `npm run demo` in a separate terminal for the fixture pages.
+2. Open [Patch Studio](http://127.0.0.1:8080/) and create a local account. Choose a page and a named section. Use **Advanced targeting** for custom selectors or destinations.
+3. Add any combination of **Hide section**, **Rename heading**, **Add a shortcut**, or **Change appearance**. Review the preview under each change, then publish the patch.
+4. Reload the extension in your browser, open the relevant demo, and select **Sync patches** in the popup. New patches start disabled. Enable your patch and check the result.
+5. Edit and publish again to create an immutable new version. To roll back, select an older version and click **Make version active**, then sync from the demo tab again. Existing toggles are preserved across syncs.
+
+For a first custom patch, choose **Account tools**, select **Rename heading**, and type the new heading. Add another change and choose **Change appearance** to highlight the same section. An ambiguous target skips every action in that patch.
+
+### API routes
+
+| Method and route | Purpose |
+|---|---|
+| `GET /api/csrf` | Get the session token for write requests. |
+| `POST /api/accounts`, `POST /login` | Register and start an author session. |
+| `GET /api/patches` | Download active published definitions. |
+| `GET /api/patches/{id}/versions` | Read immutable versions and see which is active. |
+| `POST /api/patches` | Create a patch and publish its first version. |
+| `POST /api/patches/{id}/versions` | Publish a revision as the owner. |
+| `PUT /api/patches/{id}/active/{version}` | Activate an existing version as the owner. |
+
+Catalog and version reads are available to clients that can reach the local service. Authoring and rollback require an authenticated session and a CSRF token. The running API serves the [OpenAPI contract](http://127.0.0.1:8080/openapi.yaml).
+
 ## Run the browser tests
 
 ```sh
@@ -38,3 +100,5 @@ npm test
 ```
 
 The browser suite checks the real extension with access withheld and uses a temporary extension copy with site access granted to exercise the patch controls.
+
+For publishing and rollback coverage, start the API with a disposable test database and set `PATCHWORK_TEST_SERVICE=1` before running `npm test`. The test creates accounts and patch history in that database. If the test API uses a port other than 8080, set `PATCHWORK_TEST_SERVICE_PORT` to match. The GitHub Actions workflow runs these checks against its own PostgreSQL instance.

@@ -1,0 +1,13 @@
+body { margin: 0; padding: 2px; font: 14px system-ui, sans-serif; }
+input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding: 6px;
+  font: inherit;
+  color: #28243a;
+  border: 1px solid #b3aacb;
+  border-radius: 6px;
+  background: white;
+}
+input:focus-visible { outline: 2px solid #3930ac; }

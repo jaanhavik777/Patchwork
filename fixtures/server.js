@@ -66,6 +66,6 @@ createServer((request, response) => {
   </main>
 </body>
 </html>`);
-}).listen(4173, "127.0.0.1", () => {
+}).listen(4173, process.env.PATCHWORK_FIXTURE_BIND || "127.0.0.1", () => {
   console.log("Patchwork demo at http://127.0.0.1:4173/patchwork-demo/unique");
 });

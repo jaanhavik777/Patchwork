@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Patchwork Studio</title>
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor.js" type="module"></script>
+</head>
+<body>
+  <header><div><span>Patchwork</span><h1>Patch Studio</h1></div><div class="piece" aria-hidden="true"></div></header>
+  <main>
+    <p id="notice" role="status">Checking account…</p>
+    <form id="account" hidden>
+      <label>Username <input name="username" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <div class="buttons">
+        <button name="intent" value="login">Sign in</button>
+        <button name="intent" value="register" class="secondary">Create account</button>
+      </div>
+    </form>
+    <div id="studio" hidden>
+      <aside>
+        <h2>Your patches</h2>
+        <button type="button" id="new" class="secondary">New patch</button>
+        <ul id="patch-list"></ul>
+        <button type="button" id="logout" class="secondary">Sign out</button>
+      </aside>
+      <form id="editor">
+        <h2 id="form-title">New patch</h2>
+        <div class="columns">
+          <label>Patch name <input name="name" required maxlength="80"></label>
+          <label>Page to customize <select name="siteId"><option value="account">Account portal</option><option value="workspace">Workspace dashboard</option></select></label>
+        </div>
+        <div id="history-panel" hidden>
+          <label>Version history <select id="history"></select></label>
+          <div class="buttons">
+            <button type="button" id="load-version" class="secondary">Load into editor</button>
+            <button type="button" id="activate-version" class="secondary">Make version active</button>
+          </div>
+        </div>
+        <h3>Page changes</h3>
+        <div id="actions"></div>
+        <div class="heading editor-footer">
+          <button type="button" id="add-action" class="secondary">Add another change</button>
+          <button type="submit">Publish version</button>
+        </div>
+      </form>
+    </div>
+  </main>
+  <template id="action-template">
+    <fieldset>
+      <legend>Page change</legend>
+      <div class="heading">
+        <label>What should change?
+          <select name="type">
+            <option value="hide">Hide section</option>
+            <option value="change-text">Rename heading</option>
+            <option value="add-shortcut">Add a shortcut</option>
+            <option value="style">Change appearance</option>
+          </select>
+        </label>
+        <button type="button" class="secondary" data-remove>Remove</button>
+      </div>
+      <label>Which section? <select data-demo-target required></select></label>
+      <div data-type="change-text">
+        <label>New heading <input name="text" required maxlength="500"></label>
+      </div>
+      <div class="columns" data-type="add-shortcut">
+        <label>Shortcut label <input name="label" required maxlength="160"></label>
+        <label>Jump to <select data-destination required></select></label>
+      </div>
+      <div data-type="style">
+        <label>Appearance <select name="preset">
+          <option value="highlight">Highlight section</option>
+          <option value="larger-text">Larger text</option>
+          <option value="compact">Compact spacing</option>
+        </select></label>
+      </div>
+      <div class="change-preview"><strong>Preview</strong><p data-preview></p></div>
+      <details>
+        <summary>Advanced targeting</summary>
+        <div class="columns">
+          <label>Target CSS selector <input name="targetSelector" required maxlength="300" placeholder="section[data-account-tools]"></label>
+          <label>Target aria-label <input name="targetLabel" required maxlength="160" placeholder="Account tools"></label>
+        </div>
+        <div data-type="change-text">
+          <label>Text element selector <input name="selector" required maxlength="300" value=":scope > h2"></label>
+        </div>
+        <div data-type="add-shortcut">
+          <label>Destination ID <input name="fragment" required maxlength="100" pattern="[A-Za-z][A-Za-z0-9_\-]*"></label>
+        </div>
+      </details>
+    </fieldset>
+  </template>
+</body>
+</html>

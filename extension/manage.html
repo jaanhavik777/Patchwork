@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manage Patchwork</title>
+  <link rel="stylesheet" href="manage.css">
+  <script src="manage.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p>Patchwork</p>
+      <h1>Saved edits &amp; site access</h1>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="toolbar">
+      <label for="search">Find a site or edit</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Search by site, page, or edit name">
+      <div class="actions backup-actions">
+        <button type="button" id="export">Export edits</button>
+        <button type="button" id="import">Import edits</button>
+        <input type="file" id="backup-file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <p id="status" role="status">Loading your saved edits…</p>
+    <section id="typography-presets" aria-labelledby="typography-presets-title" hidden>
+      <h2 id="typography-presets-title">Typography presets</h2>
+      <ul id="preset-list"></ul>
+    </section>
+    <div id="sites"></div>
+  </main>
+  <dialog id="confirmation" aria-labelledby="confirmation-title" aria-describedby="confirmation-body">
+    <form method="dialog">
+      <h2 id="confirmation-title"></h2>
+      <p id="confirmation-body"></p>
+      <div class="actions">
+        <button value="cancel" autofocus>Cancel</button>
+        <button id="confirm" value="confirm" class="primary">Remove</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <h2 id="edit-title">Edit saved change</h2>
+      <label for="edit-name">Edit name</label>
+      <input id="edit-name" name="name" required maxlength="80">
+      <div id="edit-value"></div>
+      <p id="edit-status" role="status"></p>
+      <div class="actions">
+        <button type="button" id="edit-cancel">Cancel</button>
+        <button class="primary" type="submit">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

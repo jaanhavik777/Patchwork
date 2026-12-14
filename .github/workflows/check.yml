@@ -1,0 +1,49 @@
+name: Patchwork checks
+
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PATCHWORK_DB_PASSWORD: patchwork-ci
+      PATCHWORK_TEST_SERVICE: "1"
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: patchwork
+          POSTGRES_USER: patchwork
+          POSTGRES_PASSWORD: patchwork-ci
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U patchwork -d patchwork" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: mvn -B -ntp -f backend/pom.xml package
+      - name: Run extension and Studio tests
+        run: |
+          java -jar backend/target/patchwork-api.jar > studio.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          if ! curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 --fail --silent --show-error http://127.0.0.1:8080/api/patches; then
+            cat studio.log
+            exit 1
+          fi
+          npm test

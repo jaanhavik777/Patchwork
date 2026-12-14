@@ -1,0 +1,260 @@
+openapi: 3.1.1
+info:
+  title: Patchwork API
+  version: 1.0.0
+  description: Local author accounts, published demo patches, immutable revisions, and rollback.
+servers:
+  - url: /
+security: []
+paths:
+  /api/csrf:
+    get:
+      operationId: getCsrfToken
+      summary: Get a token for this browser session
+      responses:
+        "200":
+          description: Send the returned token in the named header on write requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [header, token]
+                properties:
+                  header: { type: string, example: X-CSRF-TOKEN }
+                  token: { type: string }
+  /api/me:
+    get:
+      operationId: getAccount
+      summary: Get the signed-in author
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Signed-in account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [username]
+                properties:
+                  username: { type: string }
+        "401": { description: Sign-in required }
+  /api/accounts:
+    post:
+      operationId: registerAccount
+      summary: Create a local author account
+      security: [{ csrf: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "201": { description: Account created }
+        "400": { description: Invalid username or password }
+        "403": { description: Missing or invalid CSRF token }
+        "409": { description: Username is already in use }
+  /login:
+    post:
+      operationId: signIn
+      summary: Start an author session
+      security: [{ csrf: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "204":
+          description: Signed in. Keep the session cookie and fetch a fresh CSRF token.
+        "401": { description: Invalid credentials }
+        "403": { description: Missing or invalid CSRF token }
+  /logout:
+    post:
+      operationId: signOut
+      summary: End the author session
+      security: [{ session: [], csrf: [] }]
+      responses:
+        "204": { description: Signed out }
+        "403": { description: Missing or invalid CSRF token }
+  /api/patches:
+    get:
+      operationId: listActivePatches
+      summary: List the active version of every published patch
+      responses:
+        "200":
+          description: Published catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PatchVersion" }
+    post:
+      operationId: createPatch
+      summary: Create a patch and publish its first version
+      security: [{ session: [], csrf: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/PatchDefinition" }
+                - type: object
+                  required: [siteId]
+                  properties:
+                    siteId: { $ref: "#/components/schemas/SiteId" }
+      responses:
+        "201": { $ref: "#/components/responses/PatchVersion" }
+        "400": { description: Invalid site or patch definition }
+        "401": { description: Sign-in required }
+        "403": { description: Missing or invalid CSRF token }
+  /api/patches/{id}/versions:
+    parameters:
+      - { $ref: "#/components/parameters/PatchId" }
+    get:
+      operationId: listPatchVersions
+      summary: Read published versions in descending order
+      responses:
+        "200":
+          description: Version history. An unknown patch has an empty history.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PatchVersion" }
+    post:
+      operationId: publishPatchVersion
+      summary: Publish the next version as the patch owner
+      security: [{ session: [], csrf: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatchDefinition" }
+      responses:
+        "201": { $ref: "#/components/responses/PatchVersion" }
+        "400": { description: Invalid patch definition }
+        "401": { description: Sign-in required }
+        "403": { description: Owner access and a valid CSRF token are required }
+        "404": { description: Patch not found }
+  /api/patches/{id}/active/{version}:
+    parameters:
+      - { $ref: "#/components/parameters/PatchId" }
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    put:
+      operationId: activatePatchVersion
+      summary: Activate a previously published version as the patch owner
+      security: [{ session: [], csrf: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/PatchVersion" }
+        "401": { description: Sign-in required }
+        "403": { description: Owner access and a valid CSRF token are required }
+        "404": { description: Patch or version not found }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: JSESSIONID
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-TOKEN
+  parameters:
+    PatchId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    PatchVersion:
+      description: Published patch version
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PatchVersion" }
+  schemas:
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: "^[a-zA-Z0-9_-]{3,32}$" }
+        password:
+          type: string
+          minLength: 12
+          description: At most 72 UTF-8 bytes.
+    SiteId:
+      type: string
+      enum: [account, workspace]
+    Target:
+      type: object
+      additionalProperties: false
+      required: [selector, label]
+      properties:
+        selector: { type: string, minLength: 1, maxLength: 300 }
+        label:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Expected explicit aria-label.
+    PatchDefinition:
+      type: object
+      required: [name, actions]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        actions:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            oneOf:
+              - { $ref: "#/components/schemas/HideAction" }
+              - { $ref: "#/components/schemas/TextAction" }
+              - { $ref: "#/components/schemas/ShortcutAction" }
+              - { $ref: "#/components/schemas/StyleAction" }
+    HideAction:
+      type: object
+      additionalProperties: false
+      required: [type, target]
+      properties:
+        type: { const: hide }
+        target: { $ref: "#/components/schemas/Target" }
+    TextAction:
+      type: object
+      additionalProperties: false
+      required: [type, target, selector, text]
+      properties:
+        type: { const: change-text }
+        target: { $ref: "#/components/schemas/Target" }
+        selector: { type: string, minLength: 1, maxLength: 300, example: ":scope > h2" }
+        text: { type: string, minLength: 1, maxLength: 500 }
+    ShortcutAction:
+      type: object
+      additionalProperties: false
+      required: [type, target, label, fragment]
+      properties:
+        type: { const: add-shortcut }
+        target: { $ref: "#/components/schemas/Target" }
+        label: { type: string, minLength: 1, maxLength: 160 }
+        fragment: { type: string, pattern: "^[A-Za-z][A-Za-z0-9_-]{0,99}$" }
+    StyleAction:
+      type: object
+      additionalProperties: false
+      required: [type, target, preset]
+      properties:
+        type: { const: style }
+        target: { $ref: "#/components/schemas/Target" }
+        preset: { enum: [highlight, larger-text, compact] }
+    PatchVersion:
+      allOf:
+        - { $ref: "#/components/schemas/PatchDefinition" }
+        - type: object
+          required: [id, owner, siteId, version, activeVersion]
+          properties:
+            id: { type: string, format: uuid }
+            owner: { type: string }
+            siteId: { $ref: "#/components/schemas/SiteId" }
+            version: { type: integer, minimum: 1 }
+            activeVersion: { type: integer, minimum: 1 }

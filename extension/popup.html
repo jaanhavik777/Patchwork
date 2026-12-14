@@ -14,7 +14,26 @@
   </header>
   <p id="status" role="status">Checking this page…</p>
   <div id="grant"></div>
+  <button type="button" id="edit" hidden>Edit on page</button>
+  <details id="website-typography" hidden>
+    <summary>Website typography</summary>
+    <form id="website-typography-form">
+      <label for="website-preset">Typography preset</label>
+      <select id="website-preset" required></select>
+      <button type="submit" id="apply-website-preset">Apply to entire site</button>
+    </form>
+  </details>
   <div id="patches"></div>
   <button type="button" id="recheck">Check again</button>
+  <button type="button" id="sync" hidden>Sync patches</button>
+  <details id="site-settings" hidden>
+    <summary>Site access</summary>
+    <p>Removing access undoes Patchwork changes on open pages. Grant access again to use your saved edits.</p>
+    <button type="button" id="revoke">Remove site access</button>
+  </details>
+  <nav aria-label="Patchwork tools">
+    <a class="studio-link" id="manage-link" href="manage.html" target="_blank" rel="noopener">Manage Patchwork</a>
+    <a class="studio-link" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Open Patch Studio</a>
+  </nav>
 </body>
 </html>

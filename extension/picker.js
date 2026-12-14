@@ -1,0 +1,629 @@
+// Injected into the selected tab's isolated extension world.
+export function openPicker(site, selector, visualTags, appearance, customFields, typographyKeys, presets) {
+  if (location.origin !== site.origin || !location.pathname.startsWith(site.pathPrefix)) return false;
+  const pagePath = location.pathname;
+  const runtime = (globalThis.browser ?? globalThis.chrome).runtime;
+  const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const editorSession = secret();
+  const selectable = site.custom ? `:is(${visualTags}):is([id],[data-testid],[aria-label])` : selector;
+  globalThis.patchworkPicker?.();
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  const previousFocus = document.activeElement;
+  const host = document.createElement("div");
+  host.dataset.patchworkEditor = "";
+  const shadow = host.attachShadow({ mode: "closed" });
+  const css = new CSSStyleSheet();
+  css.replaceSync(`
+    :host { all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    .outline { position: fixed; border: 2px solid #6252d7; border-radius: 6px; background: #7364ff13; }
+    .outline[data-destination] { border-style: dashed; }
+    .panel { pointer-events: auto; position: fixed; right: 16px; bottom: 16px; width: min(320px, calc(100vw - 32px));
+      max-height: calc(100vh - 32px); overflow: auto; padding: 16px; border: 1px solid #d4cee9; border-radius: 12px;
+      background: #fcf8f0; color: #28243a; box-shadow: 0 10px 36px #22195135; font: 14px/1.45 system-ui, sans-serif; }
+    h2 { font-size: 21px; margin: 0 0 8px; color: #30247f; }
+    p { margin: 8px 0; }
+    label { display: block; font-weight: 650; margin: 10px 0; }
+    .input-caption { font-weight: 650; margin-bottom: 2px; }
+    select, input, button { color: inherit; font: inherit; }
+    select, input { display: block; width: 100%; padding: 7px; border: 1px solid #b3aacb; border-radius: 6px; background: white; }
+    input[type=checkbox] { display: inline-block; width: auto; margin: 0 6px 0 0; }
+    iframe { display: block; width: 100%; height: 39px; border: 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    button { padding: 6px 10px; border: 1px solid #b7acd8; border-radius: 6px; background: white; cursor: pointer; }
+    button.primary { color: white; background: #3930ac; border-color: #3930ac; }
+    :focus-visible { outline: 2px solid #3930ac; outline-offset: 2px; }
+    [role=status] { color: #584769; }
+  `);
+  shadow.adoptedStyleSheets = [css];
+
+  function node(tag, text) {
+    const element = document.createElement(tag);
+    if (text) element.textContent = text;
+    return element;
+  }
+  function labeled(label, field) {
+    const element = node("label", label);
+    element.append(field);
+    return element;
+  }
+  function button(text, type = "button") {
+    const element = node("button", text);
+    element.type = type;
+    return element;
+  }
+
+  const outline = node("div");
+  outline.className = "outline";
+  outline.hidden = true;
+  const panel = node("section");
+  panel.className = "panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-labelledby", "patchwork-picker-title");
+  const title = node("h2", "Edit on page");
+  title.id = "patchwork-picker-title";
+  const instructions = node("p", "Click a highlighted section or choose it from the list.");
+  const choose = node("select");
+  const sectionField = labeled("Page section", choose);
+  const form = node("form");
+  form.hidden = true;
+  const actionType = node("select");
+  const choices = [
+    ["change-text", "Rename heading"],
+    ["hide", "Hide section"],
+    ["style", "Change appearance"],
+    ["move", "Move section"],
+    [site.custom ? "add-site-shortcut" : "add-shortcut", "Add a shortcut"],
+  ];
+  if (site.custom) {
+    choices.push(["typography", "Font, size and colors"],
+      ...Object.entries(customFields).map(([type, field]) => [type, field.label]));
+  }
+  actionType.replaceChildren(...choices.map(([value, name]) => new Option(name, value)));
+  const scope = node("select");
+  scope.replaceChildren(new Option("This page only", "page"), new Option("Entire site", "site"));
+  const fields = node("div");
+  const actionControls = node("div");
+  const buttons = node("div");
+  buttons.className = "buttons";
+  const save = button("Save change");
+  save.className = "primary";
+  const preview = button("Preview on page");
+  const cancel = button("Cancel");
+  const status = node("p");
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  buttons.append(preview, save);
+  actionControls.append(labeled("What should change?", actionType), fields);
+  if (site.custom) actionControls.append(labeled("Apply to", scope));
+  form.append(actionControls, buttons);
+  panel.append(title, instructions, sectionField, form, status, cancel);
+  shadow.append(outline, panel);
+  document.documentElement.append(host);
+
+  let selected;
+  let hovered;
+  let available = [];
+  let saving = false;
+  let previewActive = false;
+  let textField;
+  let shortcutField;
+  let presetField;
+  let savePreset;
+  let moveOptions = [];
+  let moveDestination;
+  const matching = target => [...document.querySelectorAll(target.selector)]
+    .filter(element => element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
+  const headings = "h1,h2,h3,h4,h5,h6";
+  const directHeadings = headings.split(",").map(tag => ":scope > " + tag).join(", ");
+  let selectedTarget;
+  let headingSelector;
+  const destination = site.id === "workspace" ? ["projects", "Projects"] : ["account-settings", "Account settings"];
+
+  function possibleTargets(element) {
+    const attributes = site.custom ? ["id", "data-testid", "aria-label"] : ["aria-label"];
+    return attributes.flatMap(attribute => {
+      const label = element.getAttribute(attribute)?.trim();
+      if (!label) return [];
+      return [site.custom ? { selector: element.localName + "[" + attribute + "]", label, attribute } : { selector, label }];
+    });
+  }
+
+  function findTarget(element) {
+    return possibleTargets(element).find(target => target.label.length <= 160 && matching(target).length === 1);
+  }
+
+  function describe(element, target) {
+    return (element.getAttribute("aria-label")?.trim() ||
+      (element.matches(headings + ",p,span") ? element.textContent.trim() : element.querySelector(directHeadings)?.textContent.trim()) ||
+      target?.label || element.localName).slice(0, 100);
+  }
+
+  function headingOf(element) {
+    if (!site.custom) return ":scope > h2";
+    const candidates = element.matches(headings + ",p,span") ? [element] : [...element.querySelectorAll(directHeadings)];
+    if (candidates.length !== 1 || candidates[0].childNodes.length !== 1 ||
+        candidates[0].firstChild.nodeType !== Node.TEXT_NODE) return;
+    return candidates[0] === element ? ":self" : ":scope > " + candidates[0].localName;
+  }
+
+  function showStatus(message) {
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  function refreshControls() {
+    const unavailable = Boolean(moveDestination && !moveOptions.length);
+    actionControls.inert = saving || previewActive;
+    sectionField.inert = saving || previewActive;
+    save.disabled = saving || unavailable;
+    preview.disabled = saving || unavailable;
+    preview.textContent = previewActive ? "Revert preview" : "Preview on page";
+    cancel.disabled = saving;
+  }
+
+  function close() {
+    textField?.close();
+    shortcutField?.close();
+    presetField?.close();
+    listeners.abort();
+    host.remove();
+    delete globalThis.patchworkPicker;
+    delete globalThis.patchworkEditorSession;
+    delete globalThis.patchworkPreviewOpen;
+    delete globalThis.patchworkPreviewEnded;
+    if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+  }
+  globalThis.patchworkPicker = close;
+  globalThis.patchworkEditorSession = editorSession;
+  globalThis.patchworkPreviewOpen = () => host.isConnected;
+  globalThis.patchworkPreviewEnded = message => {
+    if (!previewActive) return;
+    previewActive = false;
+    refreshControls();
+    showStatus(message);
+  };
+  window.addEventListener("pagehide", () => {
+    globalThis.patchworkDropPreview?.();
+    close();
+  }, options);
+
+  function mark(element, destination = false) {
+    if (!element?.isConnected || !element.getClientRects().length) {
+      outline.hidden = true;
+      return;
+    }
+    const { left, top, width, height } = element.getBoundingClientRect();
+    Object.assign(outline.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    outline.toggleAttribute("data-destination", destination);
+    outline.hidden = false;
+  }
+
+  function renderMoveFields() {
+    const position = node("select");
+    position.name = "position";
+    position.replaceChildren(new Option("Before", "before"), new Option("After", "after"));
+    moveDestination = node("select");
+    moveDestination.name = "destination";
+    moveDestination.required = true;
+    moveOptions = [...(selected.parentElement?.children ?? [])]
+      .filter(element => element !== selected && element.matches(selectable) && element.getClientRects().length)
+      .flatMap(element => {
+        const target = findTarget(element);
+        return target ? [{ element, target, label: describe(element, target) }] : [];
+      });
+    moveDestination.replaceChildren(new Option("Choose a section", ""), ...moveOptions.map(({ label }, index) =>
+      new Option(label, String(index))));
+    const hint = node("p", moveOptions.length
+      ? "Click a nearby section or choose one from the list."
+      : "There are no other editable sections in this group.");
+    function updateDestination() {
+      const anchor = moveDestination.value === "" ? null : moveOptions[Number(moveDestination.value)];
+      hint.textContent = anchor
+        ? `${title.textContent} will move ${position.value} ${anchor.label}.`
+        : "Click a nearby section or choose one from the list.";
+      mark(anchor?.element ?? selected, Boolean(anchor));
+    }
+    moveDestination.addEventListener("change", updateDestination);
+    position.addEventListener("change", updateDestination);
+    fields.append(labeled("Place it", position), labeled("Next to", moveDestination), hint);
+  }
+
+  function renderFields() {
+    textField?.close();
+    textField = undefined;
+    shortcutField?.close();
+    shortcutField = undefined;
+    presetField?.close();
+    presetField = undefined;
+    savePreset = undefined;
+    fields.replaceChildren();
+    moveDestination = undefined;
+    moveOptions = [];
+    mark(selected);
+    if (actionType.value === "change-text") {
+      const text = headingSelector === ":self" ? selected : selected.querySelector(headingSelector);
+      textField = renderPrivateInput("New heading", text?.textContent.trim() ?? "", 500);
+    } else if (actionType.value === "style") {
+      const field = node("select");
+      field.name = "preset";
+      field.replaceChildren(...Object.entries(appearance).map(([value, [label]]) => new Option(label, value)));
+      fields.append(labeled("Appearance", field));
+    } else if (actionType.value === "move") {
+      renderMoveFields();
+    } else if (actionType.value === "add-shortcut") {
+      textField = renderPrivateInput("Shortcut label", "Open " + destination[1].toLowerCase(), 160);
+      fields.append(node("p", "Jumps to " + destination[1] + "."));
+    } else if (actionType.value === "add-site-shortcut") {
+      textField = renderPrivateInput("Shortcut label", "", 160);
+      shortcutField = renderPrivateInput("Destination URL or path", "", 2048);
+      fields.append(node("p", "Enter a path like /help or a full URL like https://example.com."));
+    } else if (actionType.value === "typography") {
+      renderTypography();
+    } else if (Object.hasOwn(customFields, actionType.value)) {
+      appendStyleField(actionType.value, "customValue");
+    } else {
+      fields.append(node("p", "You can show this section again by turning off the change in Patchwork."));
+    }
+    refreshControls();
+  }
+
+  function appendStyleField(type, name) {
+    const config = customFields[type];
+    const field = node(config.choices ? "select" : "input");
+    if (config.choices) {
+      field.replaceChildren(...Object.entries(config.choices).map(([value, [label]]) => new Option(label, value)));
+    } else field.type = config.input;
+    field.name = name;
+    field.value = config.initial;
+    field.required = true;
+    if (config.input === "number") {
+      field.min = config.min;
+      field.max = config.max;
+      field.step = 1;
+    }
+    fields.append(labeled(config.label, field));
+    return field;
+  }
+
+  function renderTypography() {
+    const reuse = node("select");
+    reuse.append(new Option("Choose a preset", ""), ...presets.map(item => new Option(item.name, item.id)));
+    if (presets.length) fields.append(labeled("Typography preset", reuse));
+    const controls = typographyKeys.map(type => [type, appendStyleField(type, type)]);
+    reuse.addEventListener("change", () => {
+      const preset = presets.find(item => item.id === reuse.value);
+      if (!preset) return;
+      for (const [type, field] of controls) field.value = preset.values[type];
+    });
+    for (const [, field] of controls) field.addEventListener("change", () => { reuse.value = ""; });
+    savePreset = node("input");
+    savePreset.type = "checkbox";
+    const label = labeled("Save as a reusable preset", savePreset);
+    label.prepend(savePreset);
+    const nameFields = node("div");
+    fields.append(label, nameFields);
+    savePreset.addEventListener("change", () => {
+      presetField?.close();
+      presetField = undefined;
+      nameFields.replaceChildren();
+      if (savePreset.checked) presetField = renderPrivateInput("Preset name", "", 60, nameFields);
+    });
+  }
+
+  function renderPrivateInput(label, initial, maxLength, container = fields) {
+    const frame = node("iframe");
+    frame.title = label;
+    frame.referrerPolicy = "no-referrer";
+    const token = secret();
+    const url = new URL(runtime.getURL("editor-input.html"));
+    url.hash = token;
+    const dynamicOrigin = url.protocol + "//" + url.host;
+    const base = new URL(runtime.getURL(""));
+    const extensionOrigin = base.protocol + "//" + base.host;
+    const stableChromeOrigin = "chrome-extension://" + runtime.id;
+    const { port1, port2 } = new MessageChannel();
+    let ready = false;
+    let dialogValue;
+    let receive;
+    let timer;
+    const fallback = button("Enter text in a dialog");
+    fallback.hidden = true;
+    const fallbackStatus = node("p");
+    fallbackStatus.setAttribute("role", "status");
+    fallbackStatus.hidden = true;
+    const checkReady = setTimeout(() => {
+      if (ready) return;
+      frame.hidden = true;
+      fallback.hidden = false;
+      fallbackStatus.hidden = false;
+      fallbackStatus.textContent = "Use the browser dialog to enter text securely.";
+    }, 1800);
+    fallback.addEventListener("click", event => {
+      if (!event.isTrusted) return;
+      const value = window.prompt("Patchwork — " + label, dialogValue ?? initial.slice(0, maxLength));
+      if (value === null) return;
+      dialogValue = value.slice(0, maxLength);
+      frame.hidden = true;
+      fallback.textContent = "Change text in a dialog";
+      fallbackStatus.textContent = "Text entered. Preview it or save your change.";
+    });
+    port1.onmessage = ({ data }) => {
+      if (data?.ready) {
+        ready = true;
+        clearTimeout(checkReady);
+        if (dialogValue === undefined) {
+          frame.hidden = false;
+          fallback.hidden = true;
+          fallbackStatus.hidden = true;
+        }
+      }
+      if (typeof data?.value === "string" && receive) {
+        clearTimeout(timer);
+        receive(data.value);
+        receive = undefined;
+      }
+      if (data?.intent === "save" && !previewActive && form.reportValidity()) void applyChange("save-page-change");
+      if (data?.intent === "cancel") void closeEditor();
+    };
+    function connect(event) {
+      if (!event.isTrusted || event.source !== frame.contentWindow || event.data?.patchworkInput !== "ready" ||
+          ![dynamicOrigin, extensionOrigin, stableChromeOrigin].includes(event.origin)) return;
+      window.removeEventListener("message", connect);
+      frame.contentWindow.postMessage({ token, initial, label, maxLength }, event.origin, [port2]);
+    }
+    window.addEventListener("message", connect);
+    frame.src = url.href;
+    const controller = {
+      read() {
+        if (dialogValue !== undefined) return Promise.resolve(dialogValue);
+        if (!ready) return Promise.resolve(null);
+        return new Promise(resolve => {
+          receive = resolve;
+          timer = setTimeout(() => { receive = undefined; resolve(null); }, 1000);
+          port1.postMessage("read");
+        });
+      },
+      close() {
+        window.removeEventListener("message", connect);
+        clearTimeout(checkReady);
+        clearTimeout(timer);
+        receive?.(null);
+        port1.close();
+      },
+    };
+    const caption = node("p", label);
+    caption.className = "input-caption";
+    container.append(caption, frame, fallback, fallbackStatus);
+    return controller;
+  }
+
+  function pick(element) {
+    if (saving || previewActive || !element) return;
+    const target = findTarget(element);
+    if (!target) {
+      selected = undefined;
+      moveDestination = undefined;
+      moveOptions = [];
+      choose.value = "";
+      title.textContent = "Edit on page";
+      instructions.hidden = false;
+      form.hidden = true;
+      showStatus("Patchwork needs one uniquely named section. Choose a different section.");
+      return;
+    }
+    selected = element;
+    selectedTarget = target;
+    const label = describe(element, target);
+    headingSelector = headingOf(element);
+    actionType.options[0].disabled = !headingSelector;
+    if (actionType.value === "change-text" && !headingSelector) actionType.value = "hide";
+    const index = available.indexOf(element);
+    if (index === -1) {
+      available.push(element);
+      choose.add(new Option(label, String(available.length - 1)));
+    }
+    choose.value = String(available.indexOf(element));
+    mark(element);
+    title.textContent = label;
+    instructions.hidden = true;
+    form.hidden = false;
+    showStatus("");
+    renderFields();
+    actionType.focus();
+  }
+
+  available = [...document.querySelectorAll(selectable)];
+  const targetKey = target => JSON.stringify([target.selector, target.label]);
+  const counts = new Map();
+  const choicesByElement = available.map(element => possibleTargets(element));
+  for (const targets of choicesByElement) {
+    for (const target of targets) {
+      const key = targetKey(target);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const sectionOptions = available.map((element, index) => {
+    const target = choicesByElement[index].find(candidate =>
+      candidate.label.length <= 160 && counts.get(targetKey(candidate)) === 1);
+    const option = new Option(describe(element, target), String(index));
+    option.disabled = !target;
+    return option;
+  });
+  choose.replaceChildren(new Option("Choose a section", ""), ...sectionOptions);
+  if (!sectionOptions.some(option => !option.disabled)) showStatus("There are no editable sections on this page.");
+  choose.addEventListener("change", () => {
+    if (choose.value !== "") pick(available[Number(choose.value)]);
+    else if (selected) choose.value = String(available.indexOf(selected));
+  });
+  actionType.addEventListener("change", renderFields);
+  cancel.addEventListener("click", closeEditor);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !saving) {
+      event.preventDefault();
+      event.stopPropagation();
+      void closeEditor();
+    }
+  }, { ...options, capture: true });
+  document.addEventListener("pointermove", event => {
+    if (previewActive) return;
+    if (moveDestination) {
+      const anchor = moveOptions.find(({ element }) => element.contains(event.target));
+      mark(anchor?.element ?? selected, Boolean(anchor));
+      return;
+    }
+    if (selected) return;
+    hovered = event.target instanceof Element ? event.target.closest(selectable) : null;
+    mark(hovered);
+  }, options);
+  document.addEventListener("scroll", () => mark(selected ?? hovered), { ...options, capture: true });
+  window.addEventListener("resize", () => mark(selected ?? hovered), options);
+  document.addEventListener("click", event => {
+    if (!event.isTrusted || previewActive || saving || event.composedPath().includes(host) || !(event.target instanceof Element)) return;
+    const target = event.target.closest(selectable);
+    if (moveDestination && !saving) {
+      const index = moveOptions.findIndex(({ element }) => element.contains(event.target));
+      if (index !== -1) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        moveDestination.value = String(index);
+        moveDestination.dispatchEvent(new Event("change"));
+        showStatus("");
+        return;
+      }
+      if (target) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        showStatus("Choose a destination in the same group, or change the section using the list.");
+      }
+      return;
+    }
+    if (!target) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pick(target);
+  }, { ...options, capture: true });
+
+  async function readAction() {
+    if (!selected) return;
+    const matches = matching(selectedTarget);
+    if (location.pathname !== pagePath || matches.length !== 1 || matches[0] !== selected) {
+      showStatus("This section changed. Select a section again.");
+      return;
+    }
+    const values = Object.fromEntries(new FormData(form));
+    const action = { type: actionType.value, target: selectedTarget };
+    if (action.type === "change-text" || action.type.endsWith("shortcut")) {
+      const value = await textField?.read();
+      if (value == null) {
+        showStatus("The protected text field could not load. You can still hide, move, or style this section.");
+        return;
+      }
+      if (!value.trim()) {
+        showStatus("Enter text before previewing or saving.");
+        return;
+      }
+      if (action.type === "change-text") Object.assign(action, { selector: headingSelector, text: value.trim() });
+      else if (action.type === "add-shortcut") Object.assign(action, { fragment: destination[0], label: value.trim() });
+      else {
+        const path = (await shortcutField?.read())?.trim();
+        if (!path || !/^(?:\/(?!\/)|https?:\/\/)/i.test(path)) {
+          showStatus("Enter a path starting with one slash or a full HTTP or HTTPS URL.");
+          return;
+        }
+        Object.assign(action, { path, label: value.trim() });
+      }
+    }
+    if (action.type === "style") action.preset = values.preset;
+    if (action.type === "typography") action.values = Object.fromEntries(typographyKeys.map(key => [key, values[key]]));
+    if (Object.hasOwn(customFields, action.type)) action.value = values.customValue;
+    if (action.type === "move") {
+      const anchor = values.destination === "" ? null : moveOptions[Number(values.destination)];
+      const candidates = anchor ? matching(anchor.target) : [];
+      if (candidates.length !== 1 || candidates[0] !== anchor.element || anchor.element.parentElement !== selected.parentElement) {
+        showStatus("The destination changed. Choose another section.");
+        return;
+      }
+      Object.assign(action, { position: values.position, anchor: anchor.target });
+    }
+    return action;
+  }
+
+  async function applyChange(type) {
+    if (saving) return;
+    saving = true;
+    refreshControls();
+    try {
+      const action = await readAction();
+      if (!action) return;
+      let presetName;
+      if (type === "save-page-change" && savePreset?.checked) {
+        presetName = (await presetField?.read())?.trim();
+        if (!presetName) {
+          showStatus("Enter a name for the typography preset.");
+          return;
+        }
+        if (presets.some(item => item.name.toLowerCase() === presetName.toLowerCase())) {
+          showStatus("A preset with that name already exists. Use a different name.");
+          return;
+        }
+      }
+      const result = await runtime.sendMessage({ type, action, pagePath, editorSession, siteWide: scope.value === "site",
+        label: title.textContent, presetName });
+      if (result?.saved) {
+        close();
+        return;
+      }
+      previewActive = result?.previewed === true;
+      showStatus(previewActive ? "Preview only. Save to keep this change." :
+        result?.message ?? "Patchwork could not update the page.");
+    } catch {
+      showStatus("Patchwork could not update the page. Reload and try again.");
+    } finally {
+      saving = false;
+      refreshControls();
+    }
+  }
+
+  async function revertPreview() {
+    saving = true;
+    refreshControls();
+    try {
+      const result = await runtime.sendMessage({ type: "clear-page-preview", editorSession });
+      if (!result?.cleared) {
+        showStatus(result?.message ?? "Reload the page to end the preview.");
+        return false;
+      }
+      previewActive = false;
+      showStatus("Preview reverted.");
+      return true;
+    } catch {
+      showStatus("Reload the page to end the preview.");
+      return false;
+    } finally {
+      saving = false;
+      refreshControls();
+    }
+  }
+
+  async function closeEditor() {
+    if (saving || (previewActive && !await revertPreview())) return;
+    close();
+  }
+
+  preview.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    if (previewActive) void revertPreview();
+    else if (form.reportValidity()) void applyChange("preview-page-change");
+  });
+  function saveDraft(event) {
+    event.preventDefault();
+    if (event.isTrusted && form.reportValidity()) void applyChange("save-page-change");
+  }
+  save.addEventListener("click", saveDraft);
+  form.addEventListener("submit", event => event.preventDefault());
+  choose.focus();
+  return true;
+}
