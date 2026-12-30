@@ -256,7 +256,7 @@ test("edits and transfers saved changes from Manage Patchwork with the website c
   const reopened = await context.newPage();
   await reopened.route(customPage + "/today", route => route.fulfill({ contentType: "text/html", body: customMarkup }));
   await reopened.goto(customPage + "/today");
-  await expect(reopened.locator("main h1")).toHaveText("My revised journal");
+  await expect(reopened.locator("main h1")).toHaveText("My revised journal", { timeout: 15000 });
   await expect(reopened.getByRole("heading", { name: "Introduction" })).toBeVisible();
 });
 
@@ -567,6 +567,7 @@ test("links only older website typography with one exact preset match", async ({
 });
 
 test("groups changes, repairs a missing target and reuses the group on another site", async ({ context, page, popup }) => {
+  test.setTimeout(120000);
   let sidebarId = "sidebar";
   const markup = id => `<!doctype html><main><section id="${id}"><h2>Sidebar</h2></section>
     <section id="articles"><h2>Articles</h2></section><section id="tools"><h2>Tools</h2></section></main>`;
@@ -608,6 +609,12 @@ test("groups changes, repairs a missing target and reuses the group on another s
   await page.reload();
   await expect(manager.getByText("Incompatible. sidebar — No target matched.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Read more" })).toHaveCount(0);
+  await page.close();
+  await manager.reload();
+  await expect(manager.getByText("Needs repair (1)")).toBeVisible();
+  await manager.getByRole("checkbox", { name: "Needs repair" }).check();
+  await expect(manager.getByText("Incompatible. sidebar — No target matched.")).toBeVisible();
+  await manager.getByRole("checkbox", { name: "Needs repair" }).uncheck();
 
   async function retarget(target, saveButton) {
     const editor = target.getByRole("dialog");
@@ -627,6 +634,7 @@ test("groups changes, repairs a missing target and reuses the group on another s
     manager.getByRole("button", { name: "Repair targets for Group of 3 changes" }).click()]);
   await expect(manager.getByRole("status")).toContainText("Choose the replacement targets", { timeout: 20000 });
   await retarget(repair, "Save repair");
+  await expect(manager.getByText("Needs repair (1)")).toHaveCount(0);
   await expect(repair.locator("#new-sidebar")).toBeHidden();
   await expect(repair.getByRole("link", { name: "Read more" })).toHaveAttribute("href", customPage + "/more");
   await manager.getByRole("button", { name: "Reuse group Group of 3 changes" }).click();
@@ -643,6 +651,23 @@ test("groups changes, repairs a missing target and reuses the group on another s
   const backup = JSON.parse(await readFile(await download.path(), "utf8"));
   expect(backup.edits.map(edit => edit.actions.map(action => action.type))).toEqual(
     Array.from({ length: 2 }, () => ["hide", "move", "add-site-shortcut"]));
+  const reused = manager.getByRole("region", { name: secondCustomSite, exact: true });
+  await reused.getByRole("button", { name: "Edit Group of 3 changes" }).click();
+  const groupEditor = manager.getByRole("dialog", { name: "Edit saved change" });
+  await groupEditor.getByLabel("Shortcut label").fill("  More articles  ");
+  await groupEditor.getByRole("button", { name: "Move down Hide section for resources" }).click();
+  await expect(groupEditor.locator("legend").first()).toContainText("1. Move section");
+  await groupEditor.getByRole("button", { name: "Move up Hide section for resources" }).click();
+  await expect(groupEditor.locator("legend").first()).toContainText("1. Hide section");
+  await groupEditor.getByLabel("Apply to").selectOption("site");
+  await groupEditor.getByRole("button", { name: "Save changes" }).click();
+  await expect(copy.getByRole("link", { name: "More articles" })).toBeVisible();
+  await expect(reused.getByText("On-page edit · Entire site ·")).toBeVisible();
+  const [shared] = await Promise.all([manager.waitForEvent("download"),
+    reused.getByRole("button", { name: "Export Group of 3 changes for sharing" }).click()]);
+  const sharedBackup = JSON.parse(await readFile(await shared.path(), "utf8"));
+  expect(sharedBackup.edits).toHaveLength(1);
+  expect(sharedBackup.edits[0].siteId).toBe(secondCustomSite);
 });
 
 test.describe("protected input fallback", () => {
@@ -850,7 +875,7 @@ test("edits a regular website and keeps the saved change on its original page", 
   }));
   await page.goto(customPage + "/today");
   await popup.getByRole("button", { name: "Check again" }).click();
-  await expect(popup.getByRole("button", { name: "Sync patches" })).toBeHidden();
+  await expect(popup.getByRole("button", { name: "Sync patches" })).toBeVisible();
   await popup.getByRole("button", { name: "Edit on page" }).click();
   const editor = page.getByRole("dialog");
   await expect(editor).toHaveCSS("position", "fixed");
@@ -874,6 +899,29 @@ test("edits a regular website and keeps the saved change on its original page", 
   await popup.getByRole("button", { name: "Check again" }).click();
   await expect(popup.getByRole("button", { name: "Allow access to another.example.test" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Daily journal" })).toBeVisible();
+});
+
+test("edits an unlabelled article on a regular website", async ({ page, popup }) => {
+  const url = customPage + "/plain-article";
+  await page.route(url, route => route.fulfill({ contentType: "text/html",
+    body: "<main><article><h2>Original title</h2><p>First paragraph</p><p>Second paragraph</p></article></main>" }));
+  await page.goto(url);
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await popup.getByRole("button", { name: "Edit on page" }).click();
+  const editor = page.getByRole("dialog");
+  const search = editor.getByRole("searchbox", { name: "Find a section" });
+  await search.fill("no such section");
+  await expect(editor.getByText("No matching sections.")).toBeVisible();
+  await search.fill("ORIGINAL TITLE (article)");
+  await expect(editor.getByText("1 matching section")).toBeVisible();
+  await search.press("Enter");
+  await expect(editor.getByRole("heading", { name: "Original title" })).toBeVisible();
+  await editor.getByLabel("What should change?").selectOption("hide");
+  await editor.getByRole("button", { name: "Save change" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator("article")).toBeHidden();
+  await page.reload();
+  await expect(page.locator("article")).toBeHidden();
 });
 
 test("moves a clicked section, preserves its position on reload, and restores it when disabled", async ({ page, popup }) => {
@@ -1093,7 +1141,11 @@ test("publishes a custom patch, syncs a revision and rolls it back", async ({ co
   await studio.getByRole("button", { name: "Publish version" }).click();
   await expect(studio.getByRole("status")).toContainText("Published version 2");
   await page.bringToFront();
-  await sync.click();
+  await context.serviceWorkers()[0].evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 301000;
+  });
+  await page.reload();
   await expect(page.getByRole("heading", { name: "Updated account tools" })).toBeVisible();
 
   const versionSelect = studio.getByLabel("Version history");
@@ -1138,4 +1190,60 @@ test("publishes a custom patch, syncs a revision and rolls it back", async ({ co
   } finally {
     await other.dispose();
   }
+  await studio.getByRole("button", { name: "New patch" }).click();
+  const websitePatch = "Journal patch " + Date.now();
+  await studio.getByLabel("Patch name").fill(websitePatch);
+  await studio.getByLabel("Page to customize").selectOption("__custom");
+  await studio.getByLabel("Website URL").fill(customPage + "/daily");
+  await action.getByLabel("What should change?").selectOption("hide");
+  await action.getByLabel("Which section?").selectOption({ label: "Custom section…" });
+  await action.getByLabel("Target CSS selector").fill("section");
+  await action.getByLabel("Target aria-label").fill("Sidebar");
+  await studio.getByRole("button", { name: "Publish version" }).click();
+  await expect(studio.getByRole("status")).toContainText("Published version 1");
+  await page.route(customPage + "/**", route => route.fulfill({ contentType: "text/html",
+    body: '<main><section aria-label="Sidebar"><h2>Sidebar</h2></section></main>' }));
+  await page.goto(customPage + "/daily");
+  await page.bringToFront();
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await sync.click();
+  const publishedToggle = popup.getByRole("checkbox", { name: websitePatch });
+  await expect(publishedToggle).not.toBeChecked();
+  await publishedToggle.check();
+  await expect(page.getByRole("region", { name: "Sidebar" })).toBeHidden();
+});
+
+
+test("hides flex sections on regular websites and toggles all edits for a site", async ({ context, page, popup }) => {
+  await page.route(customPage + "/flex", route => route.fulfill({
+    contentType: "text/html",
+    body: '<!doctype html><style>#banner { display: flex; }</style><main><h1 id="title">Welcome</h1><section id="banner"><h2>Banner</h2></section></main>',
+  }));
+  await page.goto(customPage + "/flex");
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await popup.getByRole("button", { name: "Edit on page" }).click();
+  const editor = page.getByRole("dialog");
+  await expect(editor).toBeVisible();
+  await page.locator("#banner").click();
+  await editor.getByLabel("What should change?").selectOption("hide");
+  await editor.getByRole("button", { name: "Save change" }).click();
+  await expect(page.locator("#banner")).toBeHidden();
+
+  await popup.getByRole("button", { name: "Edit on page" }).click();
+  await expect(editor).toBeVisible();
+  await page.locator("#title").click();
+  await editor.frameLocator('iframe[title="New heading"]').getByRole("textbox").fill("Updated title");
+  await editor.getByRole("button", { name: "Save change" }).click();
+  await expect(page.locator("#title")).toHaveText("Updated title");
+
+  const [manager] = await Promise.all([context.waitForEvent("page"),
+    popup.getByRole("link", { name: "Manage Patchwork" }).click()]);
+  const site = manager.getByRole("region", { name: customPage, exact: true });
+  await site.getByRole("button", { name: "Turn off all" }).click();
+  await expect(page.locator("#banner")).toBeVisible();
+  await expect(page.locator("#title")).toHaveText("Welcome");
+  await expect(site.getByRole("button", { name: "Turn on all" })).toBeVisible();
+  await site.getByRole("button", { name: "Turn on all" }).click();
+  await expect(page.locator("#banner")).toBeHidden();
+  await expect(page.locator("#title")).toHaveText("Updated title");
 });

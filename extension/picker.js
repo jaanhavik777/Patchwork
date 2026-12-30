@@ -1,11 +1,11 @@
 // Injected into the selected tab's isolated extension world.
-export function openPicker(site, selector, visualTags, appearance, customFields, typographyKeys, presets, workflow) {
+export function openPicker(site, selector, visualTags, appearance, customFields, typographyKeys, presets, workflow, semanticTags) {
   if (location.origin !== site.origin || !location.pathname.startsWith(site.pathPrefix)) return false;
   const pagePath = location.pathname;
   const runtime = (globalThis.browser ?? globalThis.chrome).runtime;
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, "0")).join("");
   const editorSession = secret();
-  const selectable = site.custom ? `:is(${visualTags}):is([id],[data-testid],[aria-label])` : selector;
+  const selectable = site.custom ? `:is(${visualTags}):is([id],[data-testid],[aria-label],[class],[role]),${semanticTags}` : selector;
   globalThis.patchworkPicker?.();
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
@@ -67,6 +67,14 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   const instructions = node("p", "Click a highlighted section or choose it from the list.");
   const choose = node("select");
   const sectionField = labeled("Page section", choose);
+  const sectionSearch = node("input");
+  sectionSearch.type = "search";
+  sectionSearch.autocomplete = "off";
+  const searchField = labeled("Find a section", sectionSearch);
+  searchField.hidden = !site.custom;
+  const sectionResults = node("p");
+  sectionResults.setAttribute("role", "status");
+  sectionResults.hidden = true;
   const form = node("form");
   form.hidden = true;
   const actionType = node("select");
@@ -109,7 +117,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   if (site.custom) buttons.append(addToGroup);
   actionControls.append(labeled("What should change?", actionType), fields);
   form.append(actionControls, buttons);
-  panel.append(title, instructions, sectionField, form, scopeField, groupSummary, groupButtons, status, cancel);
+  panel.append(title, instructions, searchField, sectionResults, sectionField, form, scopeField, groupSummary, groupButtons, status, cancel);
   shadow.append(outline, panel);
   document.documentElement.append(host);
 
@@ -127,7 +135,9 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   let moveDestination;
   const group = [];
   const matching = target => [...document.querySelectorAll(target.selector)]
-    .filter(element => element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
+    .filter(element => target.attribute === "tag" ? element.localName === target.label :
+      target.attribute === "class" ? element.classList.contains(target.label) :
+        element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
   const headings = "h1,h2,h3,h4,h5,h6";
   const directHeadings = headings.split(",").map(tag => ":scope > " + tag).join(", ");
   let selectedTarget;
@@ -135,16 +145,38 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   const destination = site.id === "workspace" ? ["projects", "Projects"] : ["account-settings", "Account settings"];
 
   function possibleTargets(element) {
-    const attributes = site.custom ? ["id", "data-testid", "aria-label"] : ["aria-label"];
-    return attributes.flatMap(attribute => {
+    const attributes = site.custom ? ["id", "data-testid", "aria-label", "role"] : ["aria-label"];
+    const targets = attributes.flatMap(attribute => {
       const label = element.getAttribute(attribute)?.trim();
       if (!label) return [];
       return [site.custom ? { selector: element.localName + "[" + attribute + "]", label, attribute } : { selector, label }];
     });
+    if (site.custom) {
+      const tag = element.localName;
+      if (semanticTags.split(",").includes(tag)) targets.push({ selector: tag, label: tag, attribute: "tag" });
+      for (const token of element.classList) {
+        if (/^[\w-]+$/.test(token)) targets.push({ selector: tag + "[class]", label: token, attribute: "class" });
+      }
+    }
+    return targets;
   }
 
   function findTarget(element) {
     return possibleTargets(element).find(target => target.label.length <= 160 && matching(target).length === 1);
+  }
+
+  function closestTarget(element) {
+    let candidate = element.closest(selectable);
+    const nearest = candidate;
+    if (!site.custom) return nearest;
+    let semantic;
+    while (candidate) {
+      const target = findTarget(candidate);
+      if (target && target.attribute !== "tag") return candidate;
+      if (target && !semantic) semantic = candidate;
+      candidate = candidate.parentElement?.closest(selectable);
+    }
+    return semantic ?? nearest;
   }
 
   function describe(element, target) {
@@ -171,6 +203,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     const ready = workflow ? group.length === workflow.actions.length : group.length >= 2;
     actionControls.inert = saving || previewActive;
     sectionField.inert = saving || previewActive || (workflow && ready);
+    searchField.inert = sectionField.inert;
     scopeField.inert = saving || previewActive;
     scopeField.hidden = !site.custom || workflow?.type === "repair" || (!selected && !group.length);
     save.disabled = saving || unavailable;
@@ -462,8 +495,9 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     const index = available.indexOf(element);
     if (index === -1) {
       available.push(element);
-      choose.add(new Option(label, String(available.length - 1)));
+      sectionOptions.push(new Option(label, String(available.length - 1)));
     }
+    filterSections();
     choose.value = String(available.indexOf(element));
     mark(element);
     title.textContent = label;
@@ -487,11 +521,34 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   const sectionOptions = available.map((element, index) => {
     const target = choicesByElement[index].find(candidate =>
       candidate.label.length <= 160 && counts.get(targetKey(candidate)) === 1);
-    const option = new Option(describe(element, target), String(index));
+    const label = describe(element, target);
+    const option = new Option(target?.attribute === "tag" ? label + " (" + element.localName + ")" : label, String(index));
     option.disabled = !target;
     return option;
   });
-  choose.replaceChildren(new Option("Choose a section", ""), ...sectionOptions);
+  function filterSections() {
+    const query = sectionSearch.value.trim().toLowerCase();
+    const selectedIndex = available.indexOf(selected);
+    const matches = sectionOptions.filter(option => !query ||
+      (!option.disabled && option.textContent.toLowerCase().includes(query)));
+    const count = matches.length;
+    const current = sectionOptions[selectedIndex];
+    if (current && !matches.includes(current)) matches.unshift(current);
+    choose.replaceChildren(new Option("Choose a section", ""), ...matches);
+    choose.value = selectedIndex === -1 ? "" : String(selectedIndex);
+    sectionResults.hidden = !query;
+    sectionResults.textContent = count ? `${count} matching ${count === 1 ? "section" : "sections"}` : "No matching sections.";
+  }
+  filterSections();
+  sectionSearch.addEventListener("input", filterSections);
+  sectionSearch.addEventListener("keydown", event => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const options = [...choose.options].filter(option => option.value && !option.disabled &&
+      option.textContent.toLowerCase().includes(sectionSearch.value.trim().toLowerCase()));
+    if (options.length === 1) pick(available[Number(options[0].value)]);
+    else choose.focus();
+  });
   if (!sectionOptions.some(option => !option.disabled)) showStatus("There are no editable sections on this page.");
   choose.addEventListener("change", () => {
     if (choose.value !== "") pick(available[Number(choose.value)]);
@@ -514,14 +571,14 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
       return;
     }
     if (selected) return;
-    hovered = event.target instanceof Element ? event.target.closest(selectable) : null;
+    hovered = event.target instanceof Element ? closestTarget(event.target) : null;
     mark(hovered);
   }, options);
   document.addEventListener("scroll", () => mark(selected ?? hovered), { ...options, capture: true });
   window.addEventListener("resize", () => mark(selected ?? hovered), options);
   document.addEventListener("click", event => {
     if (!event.isTrusted || previewActive || saving || event.composedPath().includes(host) || !(event.target instanceof Element)) return;
-    const target = event.target.closest(selectable);
+    const target = closestTarget(event.target);
     if (moveDestination && !saving) {
       const index = moveOptions.findIndex(({ element }) => element.contains(event.target));
       if (index !== -1) {
@@ -604,6 +661,8 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     shortcutField?.close();
     presetField?.close();
     choose.value = "";
+    sectionSearch.value = "";
+    filterSections();
     form.hidden = true;
     instructions.hidden = false;
     title.textContent = workflow?.name ?? "Edit on page";

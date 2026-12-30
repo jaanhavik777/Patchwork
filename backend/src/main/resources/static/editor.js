@@ -29,10 +29,10 @@ const headingSelector = ":scope > h2";
 function setChoices(row) {
   const site = form.elements.siteId.value;
   row.querySelector("[data-demo-target]").replaceChildren(
-    new Option("Choose a section", ""), ...Object.keys(demoTargets[site]).map(label => new Option(label)),
+    new Option("Choose a section", ""), ...Object.keys(demoTargets[site] ?? {}).map(label => new Option(label)),
     new Option("Custom section…", custom));
   row.querySelector("[data-destination]").replaceChildren(
-    ...Object.entries(destinations[site]).map(([id, label]) => new Option(label, id)),
+    ...Object.entries(destinations[site] ?? {}).map(([id, label]) => new Option(label, id)),
     new Option("Custom destination…", custom));
 }
 
@@ -81,8 +81,8 @@ function addAction(action = {}) {
     const site = form.elements.siteId.value;
     const label = fields.targetLabel.value;
     target.value = !label && !fields.targetSelector.value ? "" :
-      demoTargets[site][label] === fields.targetSelector.value ? label : custom;
-    destination.value = Object.hasOwn(destinations[site], fields.fragment.value) ? fields.fragment.value : custom;
+      demoTargets[site]?.[label] === fields.targetSelector.value ? label : custom;
+    destination.value = Object.hasOwn(destinations[site] ?? {}, fields.fragment.value) ? fields.fragment.value : custom;
   }
 
   function showPreview() {
@@ -113,7 +113,7 @@ function addAction(action = {}) {
       return;
     }
     fields.targetLabel.value = label;
-    fields.targetSelector.value = demoTargets[form.elements.siteId.value][label] ?? "";
+    fields.targetSelector.value = demoTargets[form.elements.siteId.value]?.[label] ?? "";
     showPreview();
   });
   destination.addEventListener("change", () => {
@@ -154,10 +154,20 @@ function addAction(action = {}) {
 
 function loadDraft(version) {
   form.elements.name.value = version?.name || "";
-  form.elements.siteId.value = version?.siteId || "account";
+  const siteId = version?.siteId || "account";
+  form.elements.siteId.value = Object.hasOwn(demoTargets, siteId) ? siteId : custom;
+  form.elements.siteOrigin.value = form.elements.siteId.value === custom ? siteId : "";
   form.elements.siteId.disabled = Boolean(version);
+  updateSiteOrigin();
   actions.replaceChildren();
   for (const action of version?.actions || [{}]) addAction(action);
+}
+
+function updateSiteOrigin() {
+  const visible = form.elements.siteId.value === custom;
+  $("#site-origin").hidden = !visible;
+  form.elements.siteOrigin.disabled = !visible || form.elements.siteId.disabled;
+  form.elements.siteOrigin.required = visible;
 }
 
 function newPatch() {
@@ -240,12 +250,20 @@ form.addEventListener("submit", async event => {
   };
   event.submitter.disabled = true;
   try {
+    let siteId = form.elements.siteId.value;
+    if (siteId === custom && !currentId) {
+      const url = new URL(form.elements.siteOrigin.value);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+        throw new Error("Enter an HTTP or HTTPS website URL without sign-in details.");
+      }
+      siteId = url.origin;
+    }
     const published = currentId
       ? await api("/api/patches/" + currentId + "/versions", "POST", draft)
-      : await api("/api/patches", "POST", { ...draft, siteId: form.elements.siteId.value });
+      : await api("/api/patches", "POST", { ...draft, siteId });
     await listPatches();
     await choosePatch(published.id);
-    notice.textContent = "Published version " + published.version + ". Open the demo site and select Sync patches in the extension.";
+    notice.textContent = "Published version " + published.version + ". Open the website and select Sync patches in the extension.";
   } catch (error) {
     report(error);
   } finally {
@@ -256,6 +274,7 @@ form.addEventListener("submit", async event => {
 $("#new").onclick = newPatch;
 $("#add-action").onclick = () => addAction();
 form.elements.siteId.onchange = () => {
+  updateSiteOrigin();
   for (const row of actions.children) {
     setChoices(row);
     row.querySelector("[data-demo-target]").dispatchEvent(new Event("change"));

@@ -21,7 +21,7 @@ export function validPublishedPatch(patch, siteId) {
 }
 
 export async function fetchCatalog(site) {
-  const endpoint = new URL(site.origin);
+  const endpoint = new URL(site.custom ? "http://127.0.0.1:8080" : site.origin);
   endpoint.port = "8080";
   endpoint.pathname = "/api/patches";
   const response = await fetch(endpoint, { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(4000) });

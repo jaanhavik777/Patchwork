@@ -80,7 +80,7 @@ async function refresh(request = { type: "check-active-tab" }) {
     allowSite.textContent = requestedHost ? "Allow access to " + result.siteAccess.name : "";
     for (const { site, button } of accessButtons) button.hidden = !result.access?.includes(site.id);
     list.replaceChildren();
-    status.textContent = result.message ?? (result.siteAccess ? "Allow Patchwork to save and reapply edits on this website." :
+    status.textContent = result.message ?? (result.siteAccess ? "Allow access, then choose Edit on page. The local demo server is optional." :
       "Allow access to the demo site to use its patches.");
     for (const patch of result.patches ?? []) {
       const section = document.createElement("section");
@@ -151,13 +151,21 @@ typographyForm.addEventListener("submit", event => {
     void refresh({ type: "apply-site-typography", siteId: typographySite, presetId: preset.value });
   }
 });
-sync.addEventListener("click", () => refresh({ type: "sync-patches" }));
+sync.addEventListener("click", async () => {
+  if (typographySite?.startsWith("http")) {
+    if (!await browser.permissions.request({ origins: ["http://127.0.0.1/*"] })) {
+      status.textContent = "Local Patch Studio access declined. Grant it to sync patches for this site.";
+      return;
+    }
+  }
+  await refresh({ type: "sync-patches" });
+});
 edit.addEventListener("click", async () => {
   edit.disabled = true;
   try {
     const result = await browser.runtime.sendMessage({ type: "edit-page" });
     if (!result.editing) {
-      status.textContent = result.message ?? "Open a supported page and try again.";
+      status.textContent = result.message ?? "Patchwork could not open the editor. Reload this page and try again.";
     } else if (!await browser.tabs.getCurrent()) {
       window.close();
     } else {

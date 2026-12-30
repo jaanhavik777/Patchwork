@@ -64,7 +64,9 @@ export function reconcile(site, appearance, customFields, installed, candidateId
 
   function matching(target) {
     return [...document.querySelectorAll(target.selector)]
-      .filter(element => element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
+      .filter(element => target.attribute === "tag" ? element.localName === target.label :
+        target.attribute === "class" ? element.classList.contains(target.label) :
+          element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
   }
 
   function stylesFor(action) {
@@ -223,15 +225,24 @@ export function reconcile(site, appearance, customFields, installed, candidateId
       };
     }
     if (action.type === "hide") {
+      const hadStyle = element.hasAttribute("style");
       const original = element.getAttribute("hidden");
+      const originalDisplay = element.style.getPropertyValue("display");
+      const originalPriority = element.style.getPropertyPriority("display");
       element.setAttribute("hidden", "");
+      element.style.setProperty("display", "none", "important");
       return {
         element,
-        current: () => element.getAttribute("hidden") === "",
+        current: () => element.getAttribute("hidden") === "" &&
+          element.style.getPropertyValue("display") === "none" &&
+          element.style.getPropertyPriority("display") === "important",
         undo() {
           if (!this.current()) return;
           if (original === null) element.removeAttribute("hidden");
           else element.setAttribute("hidden", original);
+          if (originalDisplay) element.style.setProperty("display", originalDisplay, originalPriority);
+          else element.style.removeProperty("display");
+          if (!hadStyle && !element.style.length) element.removeAttribute("style");
         },
       };
     }

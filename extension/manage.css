@@ -15,6 +15,7 @@ h1 { font-size: clamp(1.9rem, 5vw, 2.8rem); margin: 0; line-height: 1.1; letter-
 h2, h3, p { margin: 0; overflow-wrap: anywhere; }
 main { padding: 24px 0 48px; }
 .toolbar label { display: block; font-weight: 750; margin-bottom: 6px; }
+.toolbar .repair-filter { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 0; font-weight: 650; cursor: pointer; }
 input[type="search"] {
   width: min(100%, 440px); padding: 9px 11px; border: 1px solid #c8bed4;
   border-radius: 7px; background: white; color: inherit; font: inherit;
@@ -46,7 +47,7 @@ button:hover { background: #f1ecfa; }
 .toggle { display: inline-flex; gap: 5px; align-items: center; font-weight: 650; }
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-dialog { width: min(420px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 9px; padding: 20px; color: inherit; }
+dialog { width: min(520px, calc(100% - 32px)); max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: 9px; padding: 20px; color: inherit; }
 dialog::backdrop { background: #211b4661; }
 dialog p { margin: 8px 0 14px; }
 #edit-form label { display: block; margin: 10px 0 4px; font-weight: 700; }
@@ -54,6 +55,9 @@ dialog p { margin: 8px 0 14px; }
 #edit-status:empty { display: none; }
 #edit-status { color: #9c2e47; }
 #edit-form .actions { margin-top: 14px; }
+#edit-form fieldset { border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px 12px; margin: 10px 0; min-width: 0; }
+#edit-form legend { font-weight: 750; padding: 0 4px; color: var(--blue); }
+#edit-form .group-step-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 #preset-list { list-style: none; padding: 0; }
 #preset-list .edit-row { padding: 8px 0; align-items: center; }
 .preset-sites { flex: 0 0 100%; display: grid; gap: 6px; }

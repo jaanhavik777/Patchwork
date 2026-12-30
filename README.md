@@ -1,6 +1,6 @@
 # Patchwork
 
-Patchwork is a local Chrome and Firefox extension for reversible website patches. Its on-page editor saves changes in the current browser profile. Patch Studio publishes immutable patch versions for the two bundled demo sites.
+Patchwork is a local Chrome and Firefox extension for reversible website patches. Its on-page editor saves changes in the current browser profile. Patch Studio publishes immutable patch versions for the bundled demo sites and other HTTP or HTTPS website origins.
 
 ## Run the demo
 
@@ -35,7 +35,7 @@ Open a demo page and choose **Edit on page** in the Patchwork popup. Click a hig
 
 On a regular website, open Patchwork and grant access to that site. Click **Edit on page** to rename plain headings, hide sections, or change their appearance. Appearance options include smaller or larger text, more space between lines, more or less space around sections, a narrower reading width, and a highlight outline. Patchwork highlights elements with a unique ID, test ID, or explicit accessibility label. Each change stays in this browser profile and applies to the same origin and page path where you created it.
 
-The demo sites also support adding a shortcut to a known destination. Use Patch Studio to publish and share demo patches through the local service.
+The demo sites also support adding a shortcut to a known destination. Use Patch Studio to publish and share patches through the local service.
 
 On regular websites, use **Text color**, **Background color**, **Font**, or **Font size (px)** to customize a section. The font picker uses common system fonts with fallbacks. **Add a shortcut** places a labeled link beside the selected section. Enter a path such as `/help` or a full HTTP or HTTPS URL for another website. Change the font, label, or destination later in **Manage Patchwork**.
 
@@ -50,6 +50,10 @@ Each preset lists its linked sites. Select one or more websites and use **Link s
 On a regular website, choose an action and click **Add to group** to collect up to 12 changes. Once you have at least two, **Preview group** and **Save group** apply the collection together. A missing or ambiguous target stops the group from applying. A saved group has one toggle and is included in backups.
 
 In **Manage Patchwork**, compatibility warnings from open pages appear beside the affected edits. **Repair targets** opens the page picker so you can replace each target while keeping the saved settings. For a saved group, **Reuse group** opens a page on another website you have already allowed and guides you through picking new targets. The reused group is saved independently.
+
+Use **Needs repair** to find saved compatibility warnings after closing a page. Open a group's **Edit** dialog to revise its settings, reorder its steps, remove a step, add a disabled edit from the same scope, or promote the group to **Entire site**. Sites with multiple edits also offer **Turn off all** and **Turn on all** in their card header. **Export for sharing** creates a JSON file containing just the selected local edit and its associated preset. A recipient can import that file in Manage Patchwork.
+
+After the first successful manual sync on a site, Patchwork checks for published updates when the site finishes loading, at most once every five minutes. Cached patches remain available when Patch Studio is offline. In Patch Studio, choose **Another website** and enter its URL to publish a patch for that origin using the existing hide, heading, appearance, and same-page shortcut actions. For these websites, **Sync patches** also requests access to the local Patch Studio service.
 
 Choose **Entire site** in **Apply to** to reuse an edit wherever its target matches uniquely on the same origin. **This page only** is the default. You can expand an existing page edit to the whole site from **Manage Patchwork**.
 

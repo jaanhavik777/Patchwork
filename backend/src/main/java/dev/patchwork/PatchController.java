@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
@@ -84,8 +85,8 @@ class PatchController {
     @ResponseStatus(CREATED)
     @Transactional
     Version create(Principal user, @RequestBody NewPatch body) {
-        if (body.siteId() == null || !Set.of("account", "workspace").contains(body.siteId())) {
-            throw PatchDefinition.invalid("Choose one of the demo sites.");
+        if (!validSiteId(body.siteId())) {
+            throw PatchDefinition.invalid("Choose a demo site or enter an HTTP or HTTPS origin.");
         }
         var definition = new PatchDefinition(body.name(), body.actions());
         definition.validate();
@@ -93,6 +94,23 @@ class PatchController {
         db.sql("INSERT INTO patch (id, owner, site_id) VALUES (?, ?, ?)")
                 .params(id, user.getName(), body.siteId()).update();
         return publish(id, 1, definition);
+    }
+
+    private static boolean validSiteId(String value) {
+        if (value == null || value.length() > 300) return false;
+        if (Set.of("account", "workspace").contains(value)) return true;
+        try {
+            URI uri = URI.create(value);
+            return ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) &&
+                    uri.getHost() != null && uri.getRawUserInfo() == null && uri.getRawQuery() == null &&
+                    uri.getRawFragment() == null && "".equals(uri.getRawPath()) &&
+                    uri.getPort() <= 65535 && uri.getPort() != 0 &&
+                    value.equals(uri.getScheme() + "://" + uri.getRawAuthority().toLowerCase(java.util.Locale.ROOT)) &&
+                    !(uri.getPort() == 80 && "http".equals(uri.getScheme())) &&
+                    !(uri.getPort() == 443 && "https".equals(uri.getScheme()));
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
     }
 
     @PostMapping("/api/patches/{id}/versions")

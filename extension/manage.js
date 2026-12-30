@@ -3,6 +3,8 @@ import { backupByteLimit } from "./service.js";
 
 const browser = globalThis.browser ?? globalThis.chrome;
 const search = document.querySelector("#search");
+const needsRepair = document.querySelector("#needs-repair");
+const needsRepairLabel = document.querySelector("#needs-repair-label");
 const list = document.querySelector("#sites");
 const status = document.querySelector("#status");
 const confirmation = document.querySelector("#confirmation");
@@ -17,6 +19,95 @@ let busy = false;
 let refreshTimer;
 let confirmAction;
 let editing;
+
+const actionLabels = {
+  hide: "Hide section",
+  "change-text": "Rename text",
+  move: "Move section",
+  style: "Appearance",
+  typography: "Typography",
+  "add-site-shortcut": "Add shortcut",
+  "add-shortcut": "Add shortcut",
+};
+
+function renderGroupActions(container, focusSelector) {
+  container.replaceChildren();
+  const { draftActions } = editing;
+  draftActions.forEach((action, index) => {
+    const row = element("fieldset");
+    const kind = actionLabels[action.type] ?? action.type;
+    row.append(element("legend", `${index + 1}. ${kind} · ${action.target.label}`));
+    const fields = action.values ? Object.entries(action.values) :
+      ["text", "label", "path", "position", "preset", "value"].filter(key => Object.hasOwn(action, key))
+        .map(key => [key, action[key]]);
+    for (const [key, value] of fields) {
+      const config = customFields[action.values ? key : action.type];
+      const label = element("label", config?.label ?? ({ text: "Replacement text", label: "Shortcut label",
+        path: "Destination", position: "Position", preset: "Appearance" }[key] ?? "Value"));
+      const options = config?.choices ? Object.entries(config.choices).map(([id, [name]]) => [id, name]) :
+        key === "position" ? [["before", "Before"], ["after", "After"]] :
+          key === "preset" ? Object.entries(editing.custom ? siteAppearance : demoAppearance)
+            .map(([id, [name]]) => [id, name]) : null;
+      const input = element(options ? "select" : "input");
+      if (options) input.append(...options.map(([id, name]) => new Option(name, id)));
+      else {
+        input.type = config?.input ?? "text";
+        if (config?.input === "number") {
+          input.min = config.min;
+          input.max = config.max;
+          input.step = 1;
+        } else if (key === "path") input.maxLength = 2048;
+        else if (key === "label") input.maxLength = 160;
+        else if (key === "text") input.maxLength = 500;
+      }
+      input.value = value;
+      input.required = true;
+      input.addEventListener("input", () => { (action.values ?? action)[key] = input.value; });
+      label.append(input);
+      row.append(label);
+    }
+    const stepName = `${kind} for ${action.target.label}`;
+    const stepActions = element("div", "", "group-step-actions");
+    const up = button("Move up", "", () => {
+      [draftActions[index - 1], draftActions[index]] = [draftActions[index], draftActions[index - 1]];
+      renderGroupActions(container, `[data-step-btn="${index - 1 === 0 ? "down" : "up"}-${index - 1}"]`);
+    });
+    up.dataset.stepBtn = `up-${index}`;
+    up.setAttribute("aria-label", "Move up " + stepName);
+    up.disabled = index === 0;
+    const down = button("Move down", "", () => {
+      [draftActions[index + 1], draftActions[index]] = [draftActions[index], draftActions[index + 1]];
+      renderGroupActions(container, `[data-step-btn="${index + 1 === draftActions.length - 1 ? "up" : "down"}-${index + 1}"]`);
+    });
+    down.dataset.stepBtn = `down-${index}`;
+    down.setAttribute("aria-label", "Move down " + stepName);
+    down.disabled = index === draftActions.length - 1;
+    const remove = button("Remove change", "", () => {
+      draftActions.splice(index, 1);
+      const nextIndex = Math.min(index, draftActions.length - 1);
+      renderGroupActions(container, `[data-step-btn="remove-${nextIndex}"]`);
+    });
+    remove.dataset.stepBtn = `remove-${index}`;
+    remove.setAttribute("aria-label", "Remove " + stepName);
+    remove.disabled = draftActions.length === 1;
+    stepActions.append(up, down, remove);
+    row.append(stepActions);
+    container.append(row);
+  });
+  const available = groups.flatMap(site => site.edits).filter(item => item.siteId === editing.siteId &&
+    item.path === editing.path && item.siteWide === editing.siteWide && item.repairable && item.actionCount === 1 && !item.enabled);
+  if (available.length && draftActions.length < 12) {
+    const select = element("select");
+    select.append(...available.map(item => new Option(item.name, item.id)));
+    const label = element("label", "Add a disabled edit from this page or site");
+    label.append(select);
+    container.append(label, button("Add change", "", () => {
+      draftActions.push(structuredClone(available.find(item => item.id === select.value).actions[0]));
+      renderGroupActions(container, `[data-step-btn="remove-${draftActions.length - 1}"]`);
+    }));
+  }
+  if (focusSelector) container.querySelector(focusSelector)?.focus();
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -120,6 +211,18 @@ function openEditor(edit) {
     return;
   }
   if (edit.actionCount > 1) {
+    edit.draftActions = structuredClone(edit.actions);
+    const stepsContainer = element("div");
+    fields.append(stepsContainer);
+    renderGroupActions(stepsContainer);
+    if (edit.custom && !edit.siteWide) {
+      const label = element("label", "Apply to");
+      const scope = element("select");
+      scope.name = "scope";
+      scope.append(new Option("This page only", "page"), new Option("Entire site", "site"));
+      label.append(scope);
+      fields.append(label);
+    }
     editDialog.showModal();
     nameField.focus();
     return;
@@ -195,6 +298,7 @@ editForm.addEventListener("submit", async event => {
   if (!editing || busy) return;
   const { id, siteId, revision } = editing;
   const form = Object.fromEntries(new FormData(editForm));
+  if (editing.draftActions && !editing.reuse) form.actions = editing.draftActions;
   if (["typography", "site-typography"].includes(editing.actionType)) {
     form.values = Object.fromEntries(typographyKeys.map(type => [type, form[type]]));
   }
@@ -236,21 +340,22 @@ backupFile.addEventListener("change", async () => {
     status.textContent = error instanceof SyntaxError ? "Choose a valid Patchwork JSON backup." : error.message;
   }
 });
-document.querySelector("#export").onclick = async () => {
+async function downloadEdits(selection, filename) {
   try {
-    const result = await command("library-export");
+    const result = await command("library-export", selection);
     if (result?.error) throw new Error(result.error);
     if (!result?.count) throw new Error("There are no on-page edits or typography presets to export.");
     const url = URL.createObjectURL(new Blob([result.backup], { type: "application/json" }));
     const link = element("a");
     link.href = url;
-    link.download = "patchwork-edits.json";
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
     status.textContent = error.message;
   }
-};
+}
+document.querySelector("#export").onclick = () => downloadEdits({}, "patchwork-edits.json");
 
 function editRow(edit, granted) {
   const row = element("li", "", "edit-row");
@@ -279,6 +384,10 @@ function editRow(edit, granted) {
   toggleLabel.append(toggle, edit.enabled ? (granted ? "On" : "On when access is granted") : "Off");
   actions.append(toggleLabel);
   if (edit.source === "local") {
+    const share = button("Export for sharing", "share:" + edit.id,
+      () => downloadEdits({ id: edit.id, siteId: edit.siteId }, "patchwork-shared-edit.json"));
+    share.setAttribute("aria-label", "Export " + edit.name + " for sharing");
+    actions.append(share);
     const update = button("Edit", "edit:" + edit.id, () => openEditor(edit));
     update.setAttribute("aria-label", "Edit " + edit.name);
     actions.append(update);
@@ -382,25 +491,40 @@ function render() {
     row.append(links);
     return row;
   }));
+  const repairCount = groups.reduce((total, site) =>
+    total + site.edits.filter(edit => edit.issue && edit.enabled && site.granted).length, 0);
+  needsRepairLabel.textContent = repairCount ? `Needs repair (${repairCount})` : "Needs repair";
   const query = search.value.trim().toLowerCase();
   const cards = [];
   for (const site of groups) {
     const siteMatches = site.label.toLowerCase().includes(query);
-    const edits = site.edits.filter(edit => siteMatches ||
-      [edit.name, edit.siteName, edit.url].some(value => value.toLowerCase().includes(query)));
-    if (!siteMatches && !edits.length) continue;
+    const edits = site.edits.filter(edit => (!needsRepair.checked || (edit.issue && edit.enabled && site.granted)) && (siteMatches ||
+      [edit.name, edit.siteName, edit.url].some(value => value.toLowerCase().includes(query))));
+    if ((!siteMatches || needsRepair.checked) && !edits.length) continue;
     const card = element("section", "", "site");
     card.setAttribute("aria-label", site.label);
     const header = element("div", "", "site-header");
     const title = element("div");
     title.append(element("h2", site.label), element("p", site.granted ? "Access granted" : "Access off",
       site.granted ? "access granted" : "access"));
+    const headerActions = element("div", "", "actions");
+    if (site.edits.length > 1) {
+      const anyEnabled = site.edits.some(edit => edit.enabled);
+      const bulkToggle = button(anyEnabled ? "Turn off all" : "Turn on all", "bulk:" + site.host, () =>
+        run(() => command("library-set-site-enabled", {
+          siteIds: [...new Set(site.edits.map(edit => edit.siteId))],
+          enabled: !anyEnabled,
+        })));
+      bulkToggle.setAttribute("aria-label", (anyEnabled ? "Turn off all edits for " : "Turn on all edits for ") + site.label);
+      headerActions.append(bulkToggle);
+    }
     const access = button(site.granted ? "Remove access" : "Allow access", "access:" + site.host, () => {
       if (!site.granted) return allowSite(site);
       ask("Remove site access?", "Patchwork will undo its changes on open pages for " + site.label +
         ". Grant access again to reuse saved edits.", () => run(() => command("library-revoke", { host: site.host })));
     });
-    header.append(title, access);
+    headerActions.append(access);
+    header.append(title, headerActions);
     card.append(header);
     if (edits.length) {
       const rows = element("ul", "", "edit-list");
@@ -411,10 +535,11 @@ function render() {
     }
     cards.push(card);
   }
-  if (!cards.length) cards.push(element("p", query ? "No sites or edits match your search." :
+  if (!cards.length) cards.push(element("p", needsRepair.checked ? "No edits need repair." : query ? "No sites or edits match your search." :
     "Your edits and site access will appear here. To get started, open a website and choose Edit on page in Patchwork.", "empty"));
   list.replaceChildren(...cards);
 }
+needsRepair.addEventListener("change", render);
 
 let refreshPending = false;
 function queueRefresh() {

@@ -169,8 +169,14 @@ function validPatchTarget(target) {
 }
 
 export const visualTags = "main,section,article,aside,nav,header,footer,div,h1,h2,h3,h4,h5,h6,p,span";
+export const semanticVisualTags = "main,section,article,aside,nav,header,footer,h1,h2,h3,h4,h5,h6,p";
 
 export function validVisualTarget(target) {
-  if (!target || !["id", "data-testid", "aria-label"].includes(target.attribute)) return false;
+  if (!target) return false;
+  if (target.attribute === "tag") {
+    return target.label === target.selector && semanticVisualTags.split(",").includes(target.selector);
+  }
+  if (!["id", "data-testid", "aria-label", "class", "role"].includes(target.attribute)) return false;
+  if (target.attribute === "class" && !/^[\w-]+$/.test(target.label)) return false;
   return visualTags.split(",").some(tag => target.selector === tag + "[" + target.attribute + "]");
 }

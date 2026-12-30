@@ -30,7 +30,8 @@
         <h2 id="form-title">New patch</h2>
         <div class="columns">
           <label>Patch name <input name="name" required maxlength="80"></label>
-          <label>Page to customize <select name="siteId"><option value="account">Account portal</option><option value="workspace">Workspace dashboard</option></select></label>
+          <label>Page to customize <select name="siteId"><option value="account">Account portal</option><option value="workspace">Workspace dashboard</option><option value="__custom">Another website</option></select></label>
+          <label id="site-origin" hidden>Website URL <input name="siteOrigin" type="url" placeholder="https://example.com" disabled></label>
         </div>
         <div id="history-panel" hidden>
           <label>Version history <select id="history"></select></label>

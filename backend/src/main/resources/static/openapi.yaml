@@ -187,7 +187,8 @@ components:
           description: At most 72 UTF-8 bytes.
     SiteId:
       type: string
-      enum: [account, workspace]
+      maxLength: 300
+      description: A bundled demo site ID or a canonical HTTP or HTTPS website origin.
     Target:
       type: object
       additionalProperties: false

@@ -1,4 +1,4 @@
-import { customFields, demoAppearance, patches, siteAppearance, sites, typographyKeys, validPatchActions, validShortcutDestination,
+import { customFields, demoAppearance, patches, semanticVisualTags, siteAppearance, sites, typographyKeys, validPatchActions, validShortcutDestination,
   validTypography, validVisualTarget, visualTags } from "./demo-patch.js";
 import { reconcile } from "./content.js";
 import { backupByteLimit, catalogKey, fetchCatalog, validPatchVersion, validPublishedPatch } from "./service.js";
@@ -10,6 +10,8 @@ const visualKey = siteId => "page-edits:" + siteId;
 const visualSelector = "section[aria-label]";
 const visualActive = "Active. Your on-page change is applied.";
 const tabStatuses = new Map();
+const catalogChecks = new Map();
+const repairKey = id => "compatibility-issue:" + id;
 const presetKey = "typography-presets";
 const presetMigrationKey = "website-typography-preset-links-migrated";
 const presetLimit = 50;
@@ -50,7 +52,7 @@ function enqueue(task) {
 async function installedPatches(site) {
   const { [catalogKey(site.id)]: catalog, [visualKey(site.id)]: edits } =
     await browser.storage.local.get([catalogKey(site.id), visualKey(site.id)]);
-  const published = !site.custom && Array.isArray(catalog) ? catalog.filter(patch => validPublishedPatch(patch, site.id)).map(patch => ({
+  const published = Array.isArray(catalog) ? catalog.filter(patch => validPublishedPatch(patch, site.id)).map(patch => ({
     ...patch, enabledByDefault: false, activeMessage: "Active. The published patch is on this page.",
   })) : [];
   const visual = Array.isArray(edits) ? edits.filter(patch => validLocalEdit(patch, site)).map(patch => ({
@@ -204,9 +206,11 @@ async function library(message) {
       presetName: presets.find(item => item.id === patch.presetId)?.name,
       shortcutPath: source === "local" ? patch.actions[0].path : undefined,
       actionCount: patch.actions.length,
+      actions: source === "local" ? patch.actions : undefined,
       repairable: source === "local" && savedSectionEdit(site, patch),
       issue: [...tabStatuses.values()].flat().find(status => status.id === patch.id && status.version === patch.version &&
-        status.enabled && status.message.startsWith("Incompatible."))?.message,
+        status.enabled && status.message.startsWith("Incompatible."))?.message ??
+        (saved[repairKey(patch.id)]?.version === patch.version ? saved[repairKey(patch.id)].message : undefined),
     });
   }
   const visualPrefix = visualKey("");
@@ -216,7 +220,7 @@ async function library(message) {
     const local = key.startsWith(visualPrefix);
     if (!local && !key.startsWith(catalogPrefix)) continue;
     const site = siteById(key.slice((local ? visualPrefix : catalogPrefix).length));
-    if (!site || (!local && site.custom)) continue;
+    if (!site) continue;
     for (const patch of entries) {
       const valid = local ? validLocalEdit(patch, site) : validPublishedPatch(patch, site.id);
       if (valid) {
@@ -334,6 +338,21 @@ async function updateTab(tabId, site, installed, documentId, candidateId, previe
   });
   if (!Array.isArray(frame?.result)) throw frame?.error ?? new Error("Patchwork could not reach the page.");
   if (!preview?.patch && !preview?.revoke && !candidateId) {
+    const tracked = frame.result.filter(item => item.removable && item.enabled);
+    const savedIssues = await browser.storage.local.get(tracked.map(item => repairKey(item.id)));
+    const issues = {};
+    const resolved = [];
+    for (const status of tracked) {
+      const key = repairKey(status.id);
+      const failed = status.message.startsWith("Incompatible.");
+      if (failed && (savedIssues[key]?.version !== status.version || savedIssues[key]?.message !== status.message)) {
+        issues[key] = { version: status.version, message: status.message };
+      } else if (status.message === visualActive && savedIssues[key]) {
+        resolved.push(key);
+      }
+    }
+    if (Object.keys(issues).length) await browser.storage.local.set(issues);
+    if (resolved.length) await browser.storage.local.remove(resolved);
     const previous = tabStatuses.get(tabId);
     tabStatuses.set(tabId, frame.result);
     if (JSON.stringify(previous) !== JSON.stringify(frame.result)) {
@@ -431,6 +450,7 @@ async function applyPageChange(request, sender, site) {
       [patch.id]: { version: patch.version, enabled },
       ...(newPresets ? { [presetKey]: newPresets } : {}),
     });
+    if (previous) await browser.storage.local.remove(repairKey(patch.id)).catch(console.debug);
   } catch (error) {
     await updateTab(tabId, site, current, sender.documentId, null, { reset: true, editorSession }).catch(() => {});
     throw error;
@@ -453,7 +473,7 @@ async function removeSavedEdit(site, id) {
   const key = visualKey(site.id);
   const { [key]: stored = [] } = await browser.storage.local.get(key);
   await browser.storage.local.set({ [key]: stored.filter(patch => patch.id !== id) });
-  await browser.storage.local.remove(id).catch(console.debug);
+  await browser.storage.local.remove([id, repairKey(id)]).catch(console.debug);
 }
 
 function accessPrompt(site, message) {
@@ -483,7 +503,7 @@ async function revokeAccess(site, activeTabId) {
 
 async function manage(request) {
   if (request.type === "list-library") return library();
-  if (request.type === "library-export") return exportEdits();
+  if (request.type === "library-export") return exportEdits(request);
   if (request.type === "library-import") return importEdits(request.backup);
   if (request.type === "library-edit-preset") return editPreset(request);
   if (request.type === "library-link-preset-site" || request.type === "library-unlink-preset-site") {
@@ -499,6 +519,30 @@ async function manage(request) {
     if (!site || !await hasAccess(site)) return library("This site does not have active access.");
     const result = await revokeAccess(site);
     return library(result.message);
+  }
+  if (request.type === "library-set-site-enabled" && typeof request.enabled === "boolean") {
+    const ids = [...new Set(Array.isArray(request.siteIds) ? request.siteIds : [request.siteId])];
+    const targets = ids.map(siteById).filter(Boolean);
+    if (!targets.length) return library("This site is no longer available.");
+    let count = 0;
+    for (const target of targets) {
+      const installed = await installedPatches(target);
+      const changes = {};
+      for (const patch of installed) {
+        if (patch.enabled !== request.enabled) {
+          changes[patch.id] = { version: patch.version, enabled: request.enabled };
+          count += 1;
+        }
+      }
+      if (Object.keys(changes).length) {
+        await browser.storage.local.set(changes);
+        await updateOpenTabs(target, await installedPatches(target));
+      }
+    }
+    const verb = request.enabled ? "Turned on " : "Turned off ";
+    const name = targets.length === 1 ? targets[0].name : targets[0].host.slice(0, -2);
+    return library(count ? `${verb}${count} ${count === 1 ? "edit" : "edits"} for ${name}.` :
+      `All edits for ${name} are already ${request.enabled ? "on" : "off"}.`);
   }
   const site = siteById(request.siteId);
   if (!site) return library("This edit is no longer available.");
@@ -542,11 +586,32 @@ async function manage(request) {
     const name = typeof request.name === "string" ? request.name.trim() : "";
     if (!name || name.length > 80) return { error: "Enter an edit name between 1 and 80 characters." };
     if (definition.actions.length > 1) {
-      const revision = { ...definition, name, version: definition.version + 1 };
+      const actions = Array.isArray(request.actions) ? request.actions.map(item => {
+        if (!item || typeof item !== "object") return item;
+        const copy = { ...item };
+        for (const prop of ["text", "label", "path"]) {
+          if (typeof copy[prop] === "string") copy[prop] = copy[prop].trim();
+        }
+        return copy;
+      }) : definition.actions;
+      if (!validPatchActions(actions) || !actions.every(action => validOnPageAction(site, action))) {
+        return { error: "Keep at least one valid change and fix any invalid settings." };
+      }
+      const siteWide = site.custom && (definition.siteWide === true || request.scope === "site");
+      const identity = editIdentity(siteWide ? undefined : definition.pagePath, actions);
+      if (stored.some(item => item.id !== patch.id && editIdentity(item.pagePath, item.actions) === identity)) {
+        return { error: "A matching edit already exists for this scope." };
+      }
+      const revision = { ...definition, name, actions, version: definition.version + 1 };
+      if (siteWide) {
+        delete revision.pagePath;
+        revision.siteWide = true;
+      }
       await browser.storage.local.set({
         [key]: stored.map(item => item.id === patch.id ? revision : item),
         [patch.id]: { version: revision.version, enabled: patch.enabled },
       });
+      await browser.storage.local.remove(repairKey(patch.id)).catch(console.debug);
       await updateOpenTabs(site, await installedPatches(site), undefined, { discardId: patch.id });
       return library("Saved " + name + ".");
     }
@@ -576,6 +641,7 @@ async function manage(request) {
       [key]: stored.map(item => item.id === patch.id ? revision : item),
       [patch.id]: { version: revision.version, enabled: patch.enabled },
     });
+    await browser.storage.local.remove(repairKey(patch.id)).catch(console.debug);
     await updateOpenTabs(site, await installedPatches(site), undefined, { discardId: patch.id });
     return library("Saved " + name + ".");
   }
@@ -593,16 +659,18 @@ async function manage(request) {
   return library("That change is unavailable for this patch.");
 }
 
-async function exportEdits() {
+async function exportEdits(request = {}) {
   const saved = await browser.storage.local.get(null);
   const prefix = visualKey("");
   const edits = [];
   const linkedPresets = readPresets(saved[presetKey]);
+  const selected = request.id !== undefined;
   for (const [key, definitions] of Object.entries(saved)) {
     if (!key.startsWith(prefix) || !Array.isArray(definitions)) continue;
     const site = siteById(key.slice(prefix.length));
     if (!site) continue;
     for (const patch of definitions) {
+      if (selected && (site.id !== request.siteId || patch.id !== request.id)) continue;
       if (validLocalEdit(patch, site) &&
           (patch.actions[0].type === "site-typography" || patch.actions.every(action => validOnPageAction(site, action)))) {
         const entry = { siteId: site.id, name: patch.name, pagePath: patch.pagePath ?? null };
@@ -615,7 +683,8 @@ async function exportEdits() {
       }
     }
   }
-  const presets = linkedPresets.map(({ name, values }) => ({ name, values }));
+  const presets = linkedPresets.filter(preset => !selected || edits.some(edit => edit.presetName === preset.name))
+    .map(({ name, values }) => ({ name, values }));
   const backup = JSON.stringify({ format: "patchwork-on-page-edits", version: 1, edits, presets });
   if (new TextEncoder().encode(backup).length > backupByteLimit) return { error: "Your edits exceed the 16 MB backup limit." };
   return { backup, count: edits.length + presets.length };
@@ -698,6 +767,17 @@ browser.tabs.onUpdated.addListener((id, change, tab) => {
     if (!await hasAccess(site)) return;
     const installed = await installedPatches(site);
     if (installed.length) await updateTab(id, site, installed);
+    if (change.status === "complete" && (!site.custom ||
+        await browser.permissions.contains({ origins: ["http://127.0.0.1/*"] }))) {
+      const key = catalogKey(site.id);
+      const saved = await browser.storage.local.get(key);
+      if (Array.isArray(saved[key]) && Date.now() - (catalogChecks.get(site.id) ?? 0) >= 300000) {
+        catalogChecks.set(site.id, Date.now());
+        try {
+          if (await syncCatalog(site)) await updateOpenTabs(site, await installedPatches(site));
+        } catch { /* Keep the cached published patches when the local service is unavailable. */ }
+      }
+    }
   });
 });
 browser.tabs.onRemoved.addListener(id => tabStatuses.delete(id));
@@ -753,32 +833,52 @@ async function openSitePicker(tabId, site, workflow) {
   const [frame] = await browser.scripting.executeScript({
     target: { tabId }, injectImmediately: true, func: openPicker,
     args: [site, visualSelector, visualTags, site.custom ? siteAppearance : demoAppearance, customFields,
-      typographyKeys, site.custom ? readPresets(presets) : [], workflow ?? null],
+      typographyKeys, site.custom ? readPresets(presets) : [], workflow ?? null, semanticVisualTags],
   });
   return { editing: frame?.result === true };
+}
+
+async function syncCatalog(site, force = false) {
+  const key = catalogKey(site.id);
+  const catalog = await fetchCatalog(site);
+  const settings = await browser.storage.local.get([key, ...catalog.map(patch => patch.id)]);
+  if (!force && JSON.stringify(settings[key]) === JSON.stringify(catalog)) return false;
+  const changes = { [key]: catalog };
+  for (const patch of catalog) {
+    changes[patch.id] = { version: patch.version, enabled: settings[patch.id]?.enabled === true };
+  }
+  await browser.storage.local.set(changes);
+  return true;
 }
 
 async function handle(request) {
   const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
   const site = siteFor(tab?.url);
-  if (!site) return { message: "No Patchwork patch for this page." };
+  if (!site) return { message: siteFor(tab?.url, true) ? "No Patchwork patch for this page." :
+    "Open an HTTP or HTTPS website and click Patchwork there. Browser settings and Chrome Web Store pages are protected." };
   if (!await hasAccess(site)) return accessPrompt(site);
   if (request.type === "revoke-site") {
     if (request.host !== site.host) return { message: "The active site changed. Check again to manage its access." };
     return revokeAccess(site, tab.id);
   }
-  if (request.type === "edit-page") return openSitePicker(tab.id, site);
+  if (request.type === "edit-page") {
+    try {
+      return await openSitePicker(tab.id, site);
+    } catch {
+      return { message: "Chrome blocked access to this page. Check Patchwork’s site access in Chrome, then reload the page." };
+    }
+  }
 
   let syncMessage;
-  if (request.type === "sync-patches" && !site.custom) {
+  if (request.type === "sync-patches") {
+    if (site.custom && !await browser.permissions.contains({ origins: ["http://127.0.0.1/*"] })) {
+      return { message: "Grant local Patch Studio access to sync this website.", canSync: true, canEdit: true,
+        siteHost: site.host, siteId: site.id };
+    }
     try {
-      const catalog = await fetchCatalog(site);
-      const settings = await browser.storage.local.get(catalog.map(patch => patch.id));
-      const changes = { [catalogKey(site.id)]: catalog };
-      for (const patch of catalog) {
-        changes[patch.id] = { version: patch.version, enabled: settings[patch.id]?.enabled === true };
-      }
-      await browser.storage.local.set(changes);
+      await syncCatalog(site, true);
+      catalogChecks.set(site.id, Date.now());
+      const { [catalogKey(site.id)]: catalog } = await browser.storage.local.get(catalogKey(site.id));
       syncMessage = `Synced ${catalog.length} published ${catalog.length === 1 ? "patch" : "patches"} for ${site.name}.`;
     } catch {
       syncMessage = "Could not sync the patch service. Check that Patch Studio is running.";
@@ -821,7 +921,7 @@ async function handle(request) {
       if (result?.message !== current.activeMessage) {
         const statuses = await updateTab(tab.id, site, installed);
         return { message: result?.message ?? "Could not move that section.", patches: statuses,
-          canSync: !site.custom, canEdit: true, siteHost: site.host };
+          canSync: true, canEdit: true, siteHost: site.host, siteId: site.id };
       }
     }
     await browser.storage.local.set({ [current.id]: { version: current.version, enabled: request.enabled } });
@@ -830,13 +930,13 @@ async function handle(request) {
   if (request.type !== "check-active-tab") await updateOpenTabs(site, installed, tab.id, preview);
   const statuses = installed.length || preview ? await updateTab(tab.id, site, installed, undefined, null, preview) : [];
   return { message: syncMessage ?? site.name + " patches", patches: statuses,
-    canSync: !site.custom, canEdit: true, siteHost: site.host, siteId: site.id,
+    canSync: true, canEdit: true, siteHost: site.host, siteId: site.id,
     typographyPresets: presets.map(({ id, name }) => ({ id, name })) };
 }
 
 browser.runtime.onMessage.addListener((request, sender, respond) => {
   if (sender.url === browser.runtime.getURL("manage.html") &&
-      ["list-library", "library-toggle", "library-remove", "library-revoke", "library-edit",
+      ["list-library", "library-toggle", "library-set-site-enabled", "library-remove", "library-revoke", "library-edit",
         "library-export", "library-import", "library-remove-preset", "library-edit-preset", "library-link-preset-site",
         "library-unlink-preset-site", "library-repair", "library-reuse"].includes(request.type)) {
     enqueue(() => manage(request)).then(respond, () => respond({ error: "Patchwork could not update your saved edits. Try again." }));
