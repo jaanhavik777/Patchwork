@@ -112,3 +112,12 @@ npm test
 The browser suite checks the real extension with access withheld and uses a temporary extension copy with site access granted to exercise the patch controls.
 
 For publishing and rollback coverage, start the API with a disposable test database and set `PATCHWORK_TEST_SERVICE=1` before running `npm test`. The test creates accounts and patch history in that database. If the test API uses a port other than 8080, set `PATCHWORK_TEST_SERVICE_PORT` to match. The GitHub Actions workflow runs these checks against its own PostgreSQL instance.
+## Targeting, undo, and device backups
+
+On regular sites, Patchwork can identify a repeated section by its unique heading or a text element by its exact visible text. Use **Find a section** to narrow the targets. A target based on its text supports styling, hiding, and moving. To rename text, choose a target with a stable identifier, class, role, or unique tag.
+
+Use **URL rules** in a saved edit's **Edit** dialog to include or exclude exact paths or prefixes such as `/docs/*`. Set **Apply to** to **Entire site** when the include rule should match several pages. **Restore previous version** restores one of the ten latest saved revisions.
+
+Use **Pause this site** in the popup to temporarily undo changes. For keyboard controls, assign a group in Manage Patchwork and then configure Patchwork commands in the browser’s extension shortcuts settings.
+
+Use **Save to browser sync** and **Import from browser sync** in Manage Patchwork to transfer a backup through your browser account. The transfer is manual and limited to 7 KB. Imported edits start disabled and site access stays local to each browser profile.

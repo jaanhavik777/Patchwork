@@ -134,8 +134,13 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
   let moveOptions = [];
   let moveDestination;
   const group = [];
+  const targetText = (element, attribute) => {
+    const node = attribute === "heading-text" ? element.querySelector(":scope > :is(h1,h2,h3,h4,h5,h6)") : element;
+    return node?.textContent.trim().replace(/\s+/g, " ");
+  };
   const matching = target => [...document.querySelectorAll(target.selector)]
-    .filter(element => target.attribute === "tag" ? element.localName === target.label :
+    .filter(element => target.attribute?.endsWith("-text") ? targetText(element, target.attribute) === target.label :
+      target.attribute === "tag" ? element.localName === target.label :
       target.attribute === "class" ? element.classList.contains(target.label) :
         element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
   const headings = "h1,h2,h3,h4,h5,h6";
@@ -157,6 +162,9 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
       for (const token of element.classList) {
         if (/^[\w-]+$/.test(token)) targets.push({ selector: tag + "[class]", label: token, attribute: "class" });
       }
+      const attribute = /^(h[1-6]|p|span)$/.test(tag) ? "visible-text" : "heading-text";
+      const label = targetText(element, attribute);
+      if (label && label.length <= 160) targets.push({ selector: tag, label, attribute });
     }
     return targets;
   }
@@ -172,7 +180,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     let semantic;
     while (candidate) {
       const target = findTarget(candidate);
-      if (target && target.attribute !== "tag") return candidate;
+      if (target && target.attribute !== "tag" && !target.attribute?.endsWith("-text")) return candidate;
       if (target && !semantic) semantic = candidate;
       candidate = candidate.parentElement?.closest(selectable);
     }
@@ -485,7 +493,7 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     selected = element;
     selectedTarget = target;
     const label = describe(element, target);
-    headingSelector = headingOf(element);
+    headingSelector = target.attribute?.endsWith("-text") ? undefined : headingOf(element);
     if (workflow) {
       actionType.value = workflow.actions[group.length].type;
       actionType.disabled = true;
@@ -522,7 +530,8 @@ export function openPicker(site, selector, visualTags, appearance, customFields,
     const target = choicesByElement[index].find(candidate =>
       candidate.label.length <= 160 && counts.get(targetKey(candidate)) === 1);
     const label = describe(element, target);
-    const option = new Option(target?.attribute === "tag" ? label + " (" + element.localName + ")" : label, String(index));
+    const fallback = target?.attribute === "tag" || target?.attribute?.endsWith("-text");
+    const option = new Option(fallback ? label + " (" + element.localName + ")" : label, String(index));
     option.disabled = !target;
     return option;
   });

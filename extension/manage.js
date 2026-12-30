@@ -215,6 +215,7 @@ function openEditor(edit) {
     const stepsContainer = element("div");
     fields.append(stepsContainer);
     renderGroupActions(stepsContainer);
+    appendUrlRules(edit, fields);
     if (edit.custom && !edit.siteWide) {
       const label = element("label", "Apply to");
       const scope = element("select");
@@ -289,8 +290,26 @@ function openEditor(edit) {
     label.append(scope);
     fields.append(label);
   }
+  appendUrlRules(edit, fields);
   editDialog.showModal();
   editForm.elements.name.focus();
+}
+
+function appendUrlRules(edit, fields) {
+  if (!edit.custom || edit.preset || edit.reuse) return;
+  const section = element("details");
+  section.append(element("summary", "URL rules"));
+  section.append(element("p", "Use /docs for one path or /docs/* for a prefix. Choose Entire site to cover multiple paths."));
+  for (const [name, title, key] of [["includePath", "Include path", "include"], ["excludePath", "Exclude path", "exclude"]]) {
+    const label = element("label", title);
+    const input = element("input");
+    input.name = name;
+    input.maxLength = 300;
+    input.value = edit.urlRules?.[key] ?? "";
+    label.append(input);
+    section.append(label);
+  }
+  fields.append(section);
 }
 
 editForm.addEventListener("submit", async event => {
@@ -356,6 +375,12 @@ async function downloadEdits(selection, filename) {
   }
 }
 document.querySelector("#export").onclick = () => downloadEdits({}, "patchwork-edits.json");
+document.querySelector("#sync-upload").onclick = () => ask("Save to browser sync?",
+  "This replaces the synced backup. It includes website addresses, targets, and edit text.",
+  () => run(() => command("library-device-backup", { direction: "upload" })), "Save backup");
+document.querySelector("#sync-download").onclick = () => ask("Import synced backup?",
+  "New edits start off and existing edits stay as they are.",
+  () => run(() => command("library-device-backup", { direction: "download" })), "Import backup");
 
 function editRow(edit, granted) {
   const row = element("li", "", "edit-row");
@@ -384,6 +409,12 @@ function editRow(edit, granted) {
   toggleLabel.append(toggle, edit.enabled ? (granted ? "On" : "On when access is granted") : "Off");
   actions.append(toggleLabel);
   if (edit.source === "local") {
+    if (edit.actionCount > 1) actions.append(button(edit.isShortcut ? "Clear group shortcut" : "Assign group shortcut",
+      "shortcut:" + edit.id, () => run(() => command("library-group-shortcut",
+        { siteId: edit.siteId, id: edit.id, enabled: !edit.isShortcut }))));
+    if (edit.canUndo) actions.append(button("Restore previous version", "undo:" + edit.id,
+      () => ask("Restore previous version?", "Replace this edit’s settings with its previous version?",
+        () => run(() => command("library-undo", { siteId: edit.siteId, id: edit.id })), "Restore")));
     const share = button("Export for sharing", "share:" + edit.id,
       () => downloadEdits({ id: edit.id, siteId: edit.siteId }, "patchwork-shared-edit.json"));
     share.setAttribute("aria-label", "Export " + edit.name + " for sharing");

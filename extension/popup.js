@@ -8,6 +8,7 @@ const grant = document.querySelector("#grant");
 const recheck = document.querySelector("#recheck");
 const sync = document.querySelector("#sync");
 const edit = document.querySelector("#edit");
+const pauseSite = document.querySelector("#pause-site");
 const siteSettings = document.querySelector("#site-settings");
 const revoke = document.querySelector("#revoke");
 const typography = document.querySelector("#website-typography");
@@ -57,6 +58,7 @@ async function refresh(request = { type: "check-active-tab" }) {
   recheck.disabled = true;
   sync.disabled = true;
   edit.disabled = true;
+  pauseSite.disabled = true;
   revoke.disabled = true;
   preset.disabled = applyPreset.disabled = true;
   list.inert = true;
@@ -66,6 +68,8 @@ async function refresh(request = { type: "check-active-tab" }) {
     sync.hidden = !result.canSync;
     edit.hidden = !result.canEdit;
     grantedHost = result.siteHost;
+    pauseSite.hidden = !grantedHost || !result.siteId;
+    pauseSite.textContent = result.paused ? "Resume this site" : "Pause this site";
     const selection = typographySite === result.siteId ? preset.value : "";
     typographySite = result.siteId;
     const presets = result.typographyPresets ?? [];
@@ -82,7 +86,7 @@ async function refresh(request = { type: "check-active-tab" }) {
     list.replaceChildren();
     status.textContent = result.message ?? (result.siteAccess ? "Allow access, then choose Edit on page. The local demo server is optional." :
       "Allow access to the demo site to use its patches.");
-    for (const patch of result.patches ?? []) {
+    for (const patch of result.paused ? [] : result.patches ?? []) {
       const section = document.createElement("section");
       const label = document.createElement("label");
       const toggle = document.createElement("input");
@@ -133,6 +137,7 @@ async function refresh(request = { type: "check-active-tab" }) {
     recheck.disabled = false;
     sync.disabled = false;
     edit.disabled = false;
+    pauseSite.disabled = false;
     revoke.disabled = false;
     preset.disabled = applyPreset.disabled = false;
     list.inert = false;
@@ -143,6 +148,7 @@ async function refresh(request = { type: "check-active-tab" }) {
     else focusTarget?.focus();
   }
 }
+pauseSite.addEventListener("click", () => refresh({ type: "toggle-site-pause", siteId: typographySite }));
 
 recheck.addEventListener("click", () => refresh());
 typographyForm.addEventListener("submit", event => {

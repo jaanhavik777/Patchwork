@@ -51,7 +51,11 @@ export function reconcile(site, appearance, customFields, installed, candidateId
   if (preview?.patch && preview.path === location.pathname && globalThis.patchworkPreviewOpen?.()) state.preview = preview;
   const draft = state.preview?.patch;
   if (!draft) delete globalThis.patchworkDropPreview;
-  let patches = installed.filter(patch => !patch.pagePath || patch.pagePath === location.pathname);
+  const path = location.pathname;
+  const matchesRule = rule => rule.endsWith("*") ? path.startsWith(rule.slice(0, -1)) : path === rule;
+  let patches = installed.filter(patch => (!patch.pagePath || patch.pagePath === path) &&
+    (!patch.urlRules?.include || matchesRule(patch.urlRules.include)) &&
+    (!patch.urlRules?.exclude || !matchesRule(patch.urlRules.exclude)));
   const replaced = draft && patches.find(patch => patch.id === draft.id);
   if (draft) {
     patches = replaced ? patches.map(patch => patch.id === draft.id ? draft : patch) : [...patches, draft];
@@ -64,9 +68,16 @@ export function reconcile(site, appearance, customFields, installed, candidateId
 
   function matching(target) {
     return [...document.querySelectorAll(target.selector)]
-      .filter(element => target.attribute === "tag" ? element.localName === target.label :
+      .filter(element => {
+        if (target.attribute?.endsWith("-text")) {
+          const node = target.attribute === "heading-text" ?
+            element.querySelector(":scope > :is(h1,h2,h3,h4,h5,h6)") : element;
+          return node?.textContent.trim().replace(/\s+/g, " ") === target.label;
+        }
+        return target.attribute === "tag" ? element.localName === target.label :
         target.attribute === "class" ? element.classList.contains(target.label) :
-          element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label);
+          element.getAttribute(target.attribute ?? "aria-label")?.trim() === target.label;
+      });
   }
 
   function stylesFor(action) {

@@ -1,13 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Patchwork",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Customize websites you choose with local, reversible patches.",
   "action": { "default_popup": "popup.html" },
   "options_ui": { "page": "manage.html", "open_in_tab": true },
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["storage", "scripting", "activeTab"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "commands": {
+    "toggle-site-pause": { "description": "Pause or resume Patchwork on the current site" },
+    "toggle-saved-group": { "description": "Toggle the group assigned to the current site" }
+  },
   "web_accessible_resources": [{
     "resources": ["editor-input.html"],
     "matches": ["http://*/*", "https://*/*"],

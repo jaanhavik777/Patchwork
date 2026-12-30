@@ -173,6 +173,9 @@ export const semanticVisualTags = "main,section,article,aside,nav,header,footer,
 
 export function validVisualTarget(target) {
   if (!target) return false;
+  if (target.attribute === "visible-text" || target.attribute === "heading-text") {
+    return visualTags.split(",").includes(target.selector);
+  }
   if (target.attribute === "tag") {
     return target.label === target.selector && semanticVisualTags.split(",").includes(target.selector);
   }

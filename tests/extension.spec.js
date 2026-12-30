@@ -924,6 +924,50 @@ test("edits an unlabelled article on a regular website", async ({ page, popup })
   await expect(page.locator("article")).toBeHidden();
 });
 
+test("finds repeated semantic sections by heading and supports scope, history, pause and sync backup", async ({ context, page, popup }) => {
+  await context.route(customPage + "/**", route => route.fulfill({ contentType: "text/html",
+    body: "<main><article><h2>First story</h2></article><article><h2>Second story</h2></article></main>" }));
+  await page.goto(customPage + "/docs/start");
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await popup.getByRole("button", { name: "Edit on page" }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("Page section").selectOption({ label: "Second story (article)" });
+  await editor.getByLabel("What should change?").selectOption("hide");
+  await editor.getByLabel("Apply to").selectOption("site");
+  await editor.getByRole("button", { name: "Save change" }).click();
+  const story = page.locator("article").nth(1);
+  await expect(story).toBeHidden();
+  await page.bringToFront();
+  await popup.getByRole("button", { name: "Check again" }).click();
+  await popup.getByRole("button", { name: "Pause this site" }).click();
+  await expect(story).toBeVisible();
+  await popup.getByRole("button", { name: "Resume this site" }).click();
+  await expect(story).toBeHidden();
+  const [manager] = await Promise.all([context.waitForEvent("page"),
+    popup.getByRole("link", { name: "Manage Patchwork" }).click()]);
+  await manager.getByRole("button", { name: "Edit Hide Second story" }).click();
+  const dialog = manager.getByRole("dialog", { name: "Edit saved change" });
+  await dialog.getByText("URL rules", { exact: true }).click();
+  await dialog.getByLabel("Include path").fill("/docs/*");
+  await dialog.getByLabel("Exclude path").fill("/docs/private/*");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto(customPage + "/docs/private/start");
+  await expect(story).toBeVisible();
+  await manager.getByRole("button", { name: "Restore previous version" }).click();
+  await manager.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(story).toBeHidden();
+  await manager.getByRole("button", { name: "Save to browser sync" }).click();
+  await manager.getByRole("button", { name: "Save backup", exact: true }).click();
+  await expect(manager.getByRole("status")).toContainText("Saved a backup to browser sync.");
+  await manager.getByRole("button", { name: "Remove Hide Second story", exact: true }).click();
+  await manager.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(story).toBeVisible();
+  await manager.getByRole("button", { name: "Import from browser sync" }).click();
+  await manager.getByRole("button", { name: "Import backup", exact: true }).click();
+  await expect(manager.getByRole("checkbox", { name: "Enable Hide Second story" })).not.toBeChecked();
+});
+
 test("moves a clicked section, preserves its position on reload, and restores it when disabled", async ({ page, popup }) => {
   await page.goto(fixture + "unique");
   await popup.getByRole("button", { name: "Check again" }).click();
